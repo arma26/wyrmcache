@@ -39,7 +39,7 @@ class ShellPlugin(Plugin):
 
     def fetch(self, resource: RemoteResource, temp_path: str) -> None:
         command = resource.meta["command"]
-        result = subprocess.run(command, shell=True, capture_output=True)
+        result = subprocess.run(command, shell=True, capture_output=True, check=False)
         if result.returncode != 0:
             stderr = result.stderr.decode("utf-8", errors="replace").strip()
             raise RuntimeError(stderr or "shell command failed")
@@ -53,7 +53,7 @@ class ShellPlugin(Plugin):
 def _fetch_version(version_command: Optional[str]) -> Optional[str]:
     if not version_command:
         return None
-    result = subprocess.run(version_command, shell=True, capture_output=True)
+    result = subprocess.run(version_command, shell=True, capture_output=True, check=False)
     if result.returncode != 0:
         stderr = result.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(stderr or "shell version command failed")

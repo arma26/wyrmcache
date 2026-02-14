@@ -1,50 +1,36 @@
-.PHONY: all run test test-parallel test-configs test-config-github test-config-curl test-config-shell test-config-git test-config-all test-all run-configs run-config-github run-config-curl run-config-shell run-config-git run-config-all run-all clean
+.PHONY: all run test test-parallel test-configs test-config-github test-config-curl test-config-shell test-config-git test-all run-configs run-config-github run-config-curl run-config-shell run-config-git run-all clean
 
 test:
-	uv run python -m unittest discover -s tests
+	uv run python -m unittest discover -s test
 
 test-parallel:
-	uv run pytest -q -n auto tests
+	uv run pytest -q -n auto test
 
 test-all: test-configs test
 
-test-configs: test-config-github test-config-curl test-config-shell test-config-git test-config-all
+test-configs:
+	uv run python -m src.config_check test/configs/config.github.yaml
+	uv run python -m test.curl_test test/configs/config.curl.yaml
+	uv run python -m test.shell_test test/configs/config.shell.yaml
+	uv run python -m test.git_test test/configs/config.git.yaml
 
-test-config-github:
-	uv run python -m src.config_check configs/config.github.yaml
-
-test-config-curl:
-	uv run python -m src.curl_test configs/config.curl.yaml
-
-test-config-shell:
-	uv run python -m src.shell_test configs/config.shell.yaml
-
-test-config-git:
-	uv run python -m src.git_test configs/config.git.yaml
-
-test-config-all:
-	uv run python -m src.config_check configs/config.all.yaml
-
-run-configs: run-config-github run-config-curl run-config-shell run-config-git run-config-all
+run-configs: run-config-github run-config-curl run-config-shell run-config-git
 
 run-config-github:
-	uv run python -m src --config configs/config.github.yaml
+	uv run python -m src --config test/configs/config.github.yaml
 
 run-config-curl:
-	uv run python -m src --config configs/config.curl.yaml
+	uv run python -m src --config test/configs/config.curl.yaml
 
 run-config-shell:
-	uv run python -m src --config configs/config.shell.yaml
+	uv run python -m src --config test/configs/config.shell.yaml
 
 run-config-git:
-	uv run python -m src --config configs/config.git.yaml
-
-run-config-all:
-	uv run python -m src --config configs/config.all.yaml
+	uv run python -m src --config test/configs/config.git.yaml
 
 run: run-configs
 
-run-all: run-configs run-config-all
+run-all: run-configs
 
 all: test-all run-all
 

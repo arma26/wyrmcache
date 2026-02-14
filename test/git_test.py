@@ -5,8 +5,8 @@ import sys
 import tempfile
 from typing import Any, Dict, List
 
-from .app import load_config, main as app_main
-from .config_check import validate_config
+from src.app import load_config, main as app_main
+from src.config_check import validate_config
 
 
 def _remove_tree(path: str) -> None:

@@ -60,7 +60,7 @@ def _run_spider(url: str, job: Dict[str, Any]) -> bytes:
         cmd.extend([str(arg) for arg in extra_args])
     cmd.append(url)
 
-    result = subprocess.run(cmd, capture_output=True)
+    result = subprocess.run(cmd, capture_output=True, check=False)
     if result.returncode != 0:
         stderr = result.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(stderr or "wget spider failed")

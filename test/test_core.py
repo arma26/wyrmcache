@@ -1,15 +1,18 @@
 import os
+import stat
 import tempfile
 import unittest
 from unittest import mock
 
-from src.core import StateStore, atomic_replace, download_to_temp, resolve_resource_path, run_job
+from src.core import StateStore, atomic_replace, download_to_temp, prune_versions
+from src.core import resolve_resource_path, run_job
 from src.core import Plugin, RemoteResource, ResourceListing
-from tests.test_base import LoggedTestCase
+from test.test_base import LoggedTestCase
 
 
 class TestStateStore(LoggedTestCase):
     def test_state_store_roundtrip(self):
+        """Persists and reloads state data."""
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "state.json")
             state = StateStore(path)
@@ -24,6 +27,7 @@ class TestStateStore(LoggedTestCase):
             self.assertEqual(loaded.get_plugin_state("plugin")["count"], 1)
 
     def test_download_to_temp_and_atomic_replace(self):
+        """Downloads to temp and replaces destination atomically."""
         with tempfile.TemporaryDirectory() as tmp:
             dest = os.path.join(tmp, "file.txt")
             temp_path = download_to_temp(dest)
@@ -35,12 +39,14 @@ class TestStateStore(LoggedTestCase):
                 self.assertEqual(handle.read(), "data")
 
     def test_resolve_resource_path_uses_output_dir(self):
+        """Resolves paths relative to output_dir."""
         with tempfile.TemporaryDirectory() as tmp:
             job_config = {"output_dir": os.path.join(tmp, "out")}
             result = resolve_resource_path(job_config, "nested/file.txt")
             self.assertEqual(result, os.path.join(job_config["output_dir"], "nested/file.txt"))
 
     def test_run_job_skips_when_versions_match(self):
+        """Skips downloading when versions match."""
         class StaticPlugin(Plugin):
             name = "static"
 
@@ -67,6 +73,7 @@ class TestStateStore(LoggedTestCase):
             self.assertFalse(result.updated)
 
     def test_run_job_resolves_epoch_paths(self):
+        """Uses epoch subdirectories for versioned downloads."""
         class StaticPlugin(Plugin):
             name = "static"
 
@@ -97,7 +104,49 @@ class TestStateStore(LoggedTestCase):
             with open(dest, "r", encoding="utf-8") as handle:
                 self.assertEqual(handle.read(), "data")
 
+    def test_run_job_writes_manifest_and_read_only_files(self):
+        """Creates a manifest and marks files read-only."""
+        class StaticPlugin(Plugin):
+            name = "static"
+
+            def list_resources(self, job, local_state):
+                return ResourceListing(
+                    resources=[
+                        RemoteResource(
+                            key="res",
+                            relative_path="file.txt",
+                            remote_version="v2",
+                            local_version=None,
+                        )
+                    ]
+                )
+
+            def fetch(self, resource, temp_path):
+                with open(temp_path, "w", encoding="utf-8") as handle:
+                    handle.write("data")
+
+        plugin = StaticPlugin()
+        job = {"plugin": "static"}
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            with mock.patch("time.time", return_value=1234):
+                result = run_job(plugin, job, state, os.path.join(tmp, "downloads"))
+            self.assertTrue(result.updated)
+            dest_dir = os.path.join(tmp, "downloads", "static", "1234")
+            dest_path = os.path.join(dest_dir, "file.txt")
+            manifests = [
+                name
+                for name in os.listdir(dest_dir)
+                if name.startswith("manifest-") and name.endswith(".json")
+            ]
+            self.assertEqual(len(manifests), 1)
+            file_mode = stat.S_IMODE(os.stat(dest_path).st_mode)
+            manifest_mode = stat.S_IMODE(os.stat(os.path.join(dest_dir, manifests[0])).st_mode)
+            self.assertEqual(file_mode & stat.S_IWUSR, 0)
+            self.assertEqual(manifest_mode & stat.S_IWUSR, 0)
+
     def test_run_job_runs_pre_post_commands(self):
+        """Runs pre and post commands for a job."""
         class StaticPlugin(Plugin):
             name = "static"
 
@@ -134,6 +183,7 @@ class TestStateStore(LoggedTestCase):
             self.assertIn("echo post", calls)
 
     def test_run_job_version_compare_command_skips(self):
+        """Skips when version compare command reports no change."""
         class StaticPlugin(Plugin):
             name = "static"
 
@@ -177,6 +227,7 @@ class TestStateStore(LoggedTestCase):
             self.assertFalse(result.updated)
 
     def test_run_job_skips_duplicate_destination(self):
+        """Skips when destination file already exists."""
         class StaticPlugin(Plugin):
             name = "static"
 
@@ -209,6 +260,7 @@ class TestStateStore(LoggedTestCase):
             self.assertEqual(result.skipped, 1)
 
     def test_run_job_version_compare_command_error(self):
+        """Raises when version compare command fails."""
         class StaticPlugin(Plugin):
             name = "static"
 
@@ -244,6 +296,7 @@ class TestStateStore(LoggedTestCase):
                 run_job(plugin, job, state, os.path.join(tmp, "downloads"))
 
     def test_run_job_frequency_skips(self):
+        """Skips jobs when frequency window has not elapsed."""
         class StaticPlugin(Plugin):
             name = "static"
 
@@ -274,6 +327,7 @@ class TestStateStore(LoggedTestCase):
             self.assertEqual(result.skipped, 1)
 
     def test_run_job_frequency_override_on_failure(self):
+        """Overrides frequency after failure when configured."""
         class StaticPlugin(Plugin):
             name = "static"
 
@@ -311,6 +365,79 @@ class TestStateStore(LoggedTestCase):
                 plugin_state.get("last_status", {}).get("static:static"),
                 "ok",
             )
+
+    def test_prune_versions_moves_to_graveyard(self):
+        """Moves a single pruned version into the graveyard."""
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = os.path.join(tmp, "job")
+            for epoch in [1000, 2000, 3000]:
+                version_dir = os.path.join(parent, str(epoch))
+                os.makedirs(version_dir, exist_ok=True)
+                with open(os.path.join(version_dir, "file.txt"), "w", encoding="utf-8") as handle:
+                    handle.write(str(epoch))
+                os.utime(version_dir, (epoch, epoch))
+            prune_versions(parent, "file.txt", keep_versions=2)
+            self.assertFalse(os.path.isdir(os.path.join(parent, "1000")))
+            graveyard = os.path.join(parent, ".graveyard", "1000")
+            self.assertTrue(os.path.isdir(graveyard))
+            self.assertTrue(os.path.exists(os.path.join(graveyard, "file.txt")))
+
+    def test_prune_versions_refuses_multiple_prunes(self):
+        """Errors when a prune would remove multiple versions."""
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = os.path.join(tmp, "job")
+            for epoch in [1000, 2000, 3000, 4000]:
+                version_dir = os.path.join(parent, str(epoch))
+                os.makedirs(version_dir, exist_ok=True)
+                with open(os.path.join(version_dir, "file.txt"), "w", encoding="utf-8") as handle:
+                    handle.write(str(epoch))
+                os.utime(version_dir, (epoch, epoch))
+            with self.assertRaises(RuntimeError):
+                prune_versions(parent, "file.txt", keep_versions=2)
+
+    def test_prune_versions_preserves_keep_versions(self):
+        """Leaves keep_versions entries after pruning."""
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = os.path.join(tmp, "job")
+            for epoch in [1000, 2000, 3000]:
+                version_dir = os.path.join(parent, str(epoch))
+                os.makedirs(version_dir, exist_ok=True)
+                with open(os.path.join(version_dir, "file.txt"), "w", encoding="utf-8") as handle:
+                    handle.write(str(epoch))
+                os.utime(version_dir, (epoch, epoch))
+            prune_versions(parent, "file.txt", keep_versions=2)
+            remaining = [name for name in os.listdir(parent) if name.isdigit()]
+            self.assertEqual(sorted(remaining), ["2000", "3000"])
+
+    def test_prune_versions_no_prune_when_within_limit(self):
+        """Does not prune when versions are within keep_versions."""
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = os.path.join(tmp, "job")
+            for epoch in [1000, 2000]:
+                version_dir = os.path.join(parent, str(epoch))
+                os.makedirs(version_dir, exist_ok=True)
+                with open(os.path.join(version_dir, "file.txt"), "w", encoding="utf-8") as handle:
+                    handle.write(str(epoch))
+                os.utime(version_dir, (epoch, epoch))
+            prune_versions(parent, "file.txt", keep_versions=2)
+            remaining = sorted(name for name in os.listdir(parent) if name.isdigit())
+            self.assertEqual(remaining, ["1000", "2000"])
+            self.assertFalse(os.path.exists(os.path.join(parent, ".graveyard")))
+
+    def test_prune_versions_refuses_three_prunes(self):
+        """Halts when three versions would be pruned."""
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = os.path.join(tmp, "job")
+            for epoch in [1000, 2000, 3000, 4000, 5000]:
+                version_dir = os.path.join(parent, str(epoch))
+                os.makedirs(version_dir, exist_ok=True)
+                with open(os.path.join(version_dir, "file.txt"), "w", encoding="utf-8") as handle:
+                    handle.write(str(epoch))
+                os.utime(version_dir, (epoch, epoch))
+            with self.assertRaises(RuntimeError):
+                prune_versions(parent, "file.txt", keep_versions=2)
+            remaining = sorted(name for name in os.listdir(parent) if name.isdigit())
+            self.assertEqual(remaining, ["1000", "2000", "3000", "4000", "5000"])
 
 
 if __name__ == "__main__":

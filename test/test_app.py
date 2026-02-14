@@ -2,11 +2,12 @@ import tempfile
 import unittest
 
 from src.app import load_config
-from tests.test_base import LoggedTestCase
+from test.test_base import LoggedTestCase
 
 
 class TestLoadConfig(LoggedTestCase):
     def test_load_config_valid(self):
+        """Loads a minimal valid config."""
         with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as handle:
             handle.write("downloads_dir: downloads\n")
             path = handle.name
@@ -15,6 +16,7 @@ class TestLoadConfig(LoggedTestCase):
         self.assertEqual(data["downloads_dir"], "downloads")
 
     def test_load_config_invalid_top_level(self):
+        """Rejects invalid top-level config types."""
         with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as handle:
             handle.write("- item\n")
             path = handle.name
@@ -23,6 +25,7 @@ class TestLoadConfig(LoggedTestCase):
             load_config(path)
 
     def test_load_config_applies_defaults_and_inheritance(self):
+        """Applies job defaults and inheritance."""
         with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as handle:
             handle.write(
                 "job_defaults:\n"

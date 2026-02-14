@@ -52,12 +52,14 @@ class GitPlugin(Plugin):
                 ["git", "clone", "--mirror", url, repo_dir],
                 capture_output=True,
                 text=True,
+                check=False,
             )
         else:
             result = subprocess.run(
                 ["git", "-C", repo_dir, "remote", "update", "--prune"],
                 capture_output=True,
                 text=True,
+                check=False,
             )
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "git mirror failed")
@@ -71,7 +73,7 @@ class GitPlugin(Plugin):
 
 
 def _run_ls_remote(url: str) -> bytes:
-    result = subprocess.run(["git", "ls-remote", url], capture_output=True)
+    result = subprocess.run(["git", "ls-remote", url], capture_output=True, check=False)
     if result.returncode != 0:
         stderr = result.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(stderr or "git ls-remote failed")

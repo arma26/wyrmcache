@@ -42,7 +42,7 @@ class CurlPlugin(Plugin):
     def fetch(self, resource: RemoteResource, temp_path: str) -> None:
         url = resource.meta["url"]
         cmd = ["curl", "-sS", "-L", "-o", temp_path, url]
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "curl failed")
 
@@ -81,7 +81,7 @@ def _fetch_etag(url: str, etag: Optional[str]) -> Optional[str]:
         cmd = ["curl", "-sS", "-I", "-L", "-D", headers_path, "-o", os.devnull, url]
         if etag:
             cmd.extend(["-H", f"If-None-Match: {etag}"])
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "curl failed")
         with open(headers_path, "r", encoding="utf-8") as handle:

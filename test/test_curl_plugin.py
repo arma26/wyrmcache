@@ -5,11 +5,11 @@ from unittest import mock
 
 from src.core import StateStore, run_job
 from src.plugins.curl_plugin import CurlPlugin
-from tests.test_base import LoggedTestCase
+from test.test_base import LoggedTestCase
 
 
 def _fake_run_status(status: int, etag: str | None = None, payload: str = "payload"):
-    def _run(cmd, capture_output, text):
+    def _run(cmd, capture_output, text, **kwargs):
         if "-I" in cmd:
             header_path = cmd[cmd.index("-D") + 1]
             with open(header_path, "w", encoding="utf-8") as handle:
@@ -40,6 +40,7 @@ def _find_download(root: str, relative_path: str) -> str:
 
 class TestCurlPlugin(LoggedTestCase):
     def test_curl_plugin_downloads_and_tracks_etag(self):
+        """Downloads content and stores etag."""
         plugin = CurlPlugin()
         job = {"plugin": "curl", "url": "https://example.com/file", "dest": "file.txt"}
 
@@ -62,6 +63,7 @@ class TestCurlPlugin(LoggedTestCase):
             self.assertTrue(result.updated)
 
     def test_curl_plugin_not_modified(self):
+        """Skips when server reports not modified."""
         plugin = CurlPlugin()
         job = {"plugin": "curl", "url": "https://example.com/file", "dest": "file.txt"}
 
@@ -84,6 +86,7 @@ class TestCurlPlugin(LoggedTestCase):
             self.assertFalse(result.updated)
 
     def test_curl_plugin_keep_versions_prunes_old(self):
+        """Prunes old versions beyond keep_versions."""
         plugin = CurlPlugin()
         job = {
             "plugin": "curl",
@@ -94,7 +97,7 @@ class TestCurlPlugin(LoggedTestCase):
 
         payloads = ["one", "two", "three"]
 
-        def _run(cmd, capture_output, text):
+        def _run(cmd, capture_output, text, **kwargs):
             if "-I" in cmd:
                 return _fake_run_status(200)(cmd, capture_output, text)
             return _fake_run_status(200, payload=payloads.pop(0))(cmd, capture_output, text)
@@ -105,7 +108,7 @@ class TestCurlPlugin(LoggedTestCase):
             downloads = os.path.join(tmp, "downloads")
 
             with mock.patch("subprocess.run", side_effect=_run), mock.patch(
-                "time.time", side_effect=[1000, 2000, 3000]
+                "time.time", side_effect=[1000, 1001, 2000, 2001, 3000, 3001]
             ):
                 run_job(plugin, job, state, downloads)
                 run_job(plugin, job, state, downloads)
@@ -126,6 +129,7 @@ class TestCurlPlugin(LoggedTestCase):
                 self.assertEqual(handle.read(), "three")
 
     def test_curl_plugin_keep_versions_skips_same_hash(self):
+        """Skips when downloaded content hash matches."""
         plugin = CurlPlugin()
         job = {
             "plugin": "curl",

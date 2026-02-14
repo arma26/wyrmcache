@@ -36,7 +36,10 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
 
     normalized_jobs = []
     previous_job: Dict[str, Any] | None = None
+    allow_multiple_prunes = config.get("allow_multiple_prunes", False)
     for job in jobs:
+        if allow_multiple_prunes and "allow_multiple_prunes" not in job:
+            job["allow_multiple_prunes"] = True
         if not isinstance(job, dict):
             raise ValueError("Each job must be a mapping")
         merged = dict(job_defaults)
@@ -60,6 +63,11 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Override downloads directory from config",
     )
+    parser.add_argument(
+        "--allow-multiple-prunes",
+        action="store_true",
+        help="Allow pruning more than one version in a single run",
+    )
     args = parser.parse_args(argv)
 
     error_log_path = "errors.log"
@@ -73,6 +81,8 @@ def main(argv: list[str] | None = None) -> int:
     downloads_dir = config.get("downloads_dir", "downloads")
     if args.downloads_dir:
         downloads_dir = args.downloads_dir
+    if args.allow_multiple_prunes:
+        config["allow_multiple_prunes"] = True
     state_dir = config.get("state_dir", ".state")
 
     print(f"Downloads dir: {downloads_dir}", file=sys.stderr)
@@ -89,6 +99,24 @@ def main(argv: list[str] | None = None) -> int:
     total_skipped = 0
     jobs = config.get("jobs", [])
     print(f"Jobs: {len(jobs)}", file=sys.stderr)
+    name_width = max(
+        len("job"),
+        max((len(job.get("name", job.get("plugin", "job"))) for job in jobs), default=3),
+    ) + 1
+    plugin_width = max(
+        len("plugin"),
+        max((len(job.get("plugin", "")) for job in jobs), default=6),
+    ) + 1
+    status_width = max(len("status"), len("error")) + 1
+    updated_width = max(len("updated"), len("False")) + 1
+    header = (
+        f"{'job'.ljust(name_width)} "
+        f"{'plugin'.ljust(plugin_width)} "
+        f"{'status'.ljust(status_width)} "
+        f"{'updated'.ljust(updated_width)} "
+        "message"
+    )
+    print(header)
     for job in jobs:
         name = job.get("name", job.get("plugin", "job"))
         plugin_name = job.get("plugin")
@@ -104,10 +132,12 @@ def main(argv: list[str] | None = None) -> int:
                 message = _colorize(message, "green")
             elif result.skipped:
                 message = _colorize(message, "yellow")
-            print(f"{name}: {message}")
             print(
-                f"job={name} plugin={plugin_name} status=ok updated={result.updated} message={result.message}",
-                file=sys.stderr,
+                f"{name.ljust(name_width)} "
+                f"{plugin_name.ljust(plugin_width)} "
+                f"{'ok'.ljust(status_width)} "
+                f"{str(result.updated).ljust(updated_width)} "
+                f"{message}"
             )
             total_changed += result.changed
             total_skipped += result.skipped
@@ -115,7 +145,11 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             error_text = _colorize(str(exc), "red")
             print(
-                f"job={name} plugin={plugin_name} status=error error={error_text}",
+                f"{name.ljust(name_width)} "
+                f"{(plugin_name or '').ljust(plugin_width)} "
+                f"{'error'.ljust(status_width)} "
+                f"{'False'.ljust(updated_width)} "
+                f"{error_text}",
                 file=sys.stderr,
             )
             if job.get("frequency") or job.get("frequency_on_failure"):

@@ -5,11 +5,12 @@ from unittest import mock
 
 from src.core import StateStore, run_job
 from src.plugins.git_plugin import GitPlugin
-from tests.test_base import LoggedTestCase
+from test.test_base import LoggedTestCase
 
 
 class TestGitPlugin(LoggedTestCase):
     def test_git_plugin_mirrors_repo(self):
+        """Mirrors a git repo and writes status."""
         plugin = GitPlugin()
         job = {
             "plugin": "git",
@@ -19,7 +20,7 @@ class TestGitPlugin(LoggedTestCase):
 
         ls_remote_output = b"deadbeef refs/heads/main\n"
 
-        def _run(cmd, capture_output, text=False):
+        def _run(cmd, capture_output, text=False, **kwargs):
             if cmd[:2] == ["git", "ls-remote"]:
                 return mock.Mock(returncode=0, stdout=ls_remote_output, stderr=b"")
             return mock.Mock(returncode=0, stdout=b"", stderr=b"")
@@ -38,6 +39,7 @@ class TestGitPlugin(LoggedTestCase):
             self.assertTrue(result.updated)
 
     def test_git_plugin_skips_when_versions_match(self):
+        """Skips when ls-remote hash matches."""
         plugin = GitPlugin()
         job = {
             "plugin": "git",
@@ -48,7 +50,7 @@ class TestGitPlugin(LoggedTestCase):
         ls_remote_output = b"deadbeef refs/heads/main\n"
         expected_hash = "e9d73b313d6d0fdfe5c361f9e0596810"
 
-        def _run(cmd, capture_output, text=False):
+        def _run(cmd, capture_output, text=False, **kwargs):
             if cmd[:2] == ["git", "ls-remote"]:
                 return mock.Mock(returncode=0, stdout=ls_remote_output, stderr=b"")
             return mock.Mock(returncode=0, stdout=b"", stderr=b"")

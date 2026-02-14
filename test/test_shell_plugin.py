@@ -6,11 +6,12 @@ from unittest import mock
 
 from src.core import StateStore, run_job
 from src.plugins.shell_plugin import ShellPlugin
-from tests.test_base import LoggedTestCase
+from test.test_base import LoggedTestCase
 
 
 class TestShellPlugin(LoggedTestCase):
     def test_shell_plugin_downloads_output(self):
+        """Downloads shell output into a file."""
         plugin = ShellPlugin()
         job = {
             "plugin": "shell",
@@ -18,7 +19,7 @@ class TestShellPlugin(LoggedTestCase):
             "dest": "output.txt",
         }
 
-        def _run(cmd, shell, capture_output):
+        def _run(cmd, shell, capture_output, **kwargs):
             return mock.Mock(returncode=0, stdout=b"payload", stderr=b"")
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -35,6 +36,7 @@ class TestShellPlugin(LoggedTestCase):
             self.assertTrue(result.updated)
 
     def test_shell_plugin_skips_when_versions_match(self):
+        """Skips when the version command matches prior output."""
         plugin = ShellPlugin()
         job = {
             "plugin": "shell",
@@ -43,7 +45,7 @@ class TestShellPlugin(LoggedTestCase):
             "dest": "output.txt",
         }
 
-        def _run(cmd, shell, capture_output):
+        def _run(cmd, shell, capture_output, **kwargs):
             if cmd == "echo version":
                 return mock.Mock(returncode=0, stdout=b"v1", stderr=b"")
             return mock.Mock(returncode=0, stdout=b"payload", stderr=b"")
@@ -60,6 +62,7 @@ class TestShellPlugin(LoggedTestCase):
             self.assertFalse(result.updated)
 
     def test_shell_plugin_second_output_updates(self):
+        """Creates a new output when version changes."""
         plugin = ShellPlugin()
         job = {
             "plugin": "shell",
@@ -71,7 +74,7 @@ class TestShellPlugin(LoggedTestCase):
         version_values = [b"01", b"02"]
         output_values = [b"sec1", b"sec2"]
 
-        def _run(cmd, shell, capture_output):
+        def _run(cmd, shell, capture_output, **kwargs):
             if cmd == "date -u +%S":
                 value = version_values.pop(0) if version_values else b"03"
                 return mock.Mock(returncode=0, stdout=value, stderr=b"")

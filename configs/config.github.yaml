@@ -1,9 +1,0 @@
-state_dir: .state
-downloads_dir: downloads
-job_defaults:
-  plugin: github_release
-jobs:
-  - name: github-only
-    repo: kelseyhightower/nocode
-    asset_regex: '\.tar.gz$'
-    dest_dir: kelseyhightower/nocode

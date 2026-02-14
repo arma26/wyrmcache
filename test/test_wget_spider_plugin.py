@@ -5,7 +5,7 @@ from unittest import mock
 
 from src.core import StateStore, run_job
 from src.plugins.wget_spider_plugin import WgetSpiderPlugin
-from tests.test_base import LoggedTestCase
+from test.test_base import LoggedTestCase
 
 
 def _find_download(root: str, relative_path: str) -> str:
@@ -20,6 +20,7 @@ def _find_download(root: str, relative_path: str) -> str:
 
 class TestWgetSpiderPlugin(LoggedTestCase):
     def test_wget_spider_downloads_log(self):
+        """Downloads a spider log when versions differ."""
         plugin = WgetSpiderPlugin()
         job = {
             "plugin": "wget_spider",
@@ -29,7 +30,7 @@ class TestWgetSpiderPlugin(LoggedTestCase):
 
         output = b"Spidering example.com"
 
-        def _run(cmd, capture_output):
+        def _run(cmd, capture_output, **kwargs):
             return mock.Mock(returncode=0, stdout=b"", stderr=output)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -46,6 +47,7 @@ class TestWgetSpiderPlugin(LoggedTestCase):
             self.assertTrue(result.updated)
 
     def test_wget_spider_skips_when_versions_match(self):
+        """Skips when the spider output matches prior version."""
         plugin = WgetSpiderPlugin()
         job = {
             "plugin": "wget_spider",
@@ -55,7 +57,7 @@ class TestWgetSpiderPlugin(LoggedTestCase):
 
         output = b"Spidering example.com"
 
-        def _run(cmd, capture_output):
+        def _run(cmd, capture_output, **kwargs):
             return mock.Mock(returncode=0, stdout=b"", stderr=output)
 
         with tempfile.TemporaryDirectory() as tmp:

@@ -4,8 +4,8 @@ import sys
 from typing import Any, Dict, List
 from urllib.parse import urlparse
 
-from .app import load_config, main as app_main
-from .config_check import validate_config
+from src.app import load_config, main as app_main
+from src.config_check import validate_config
 
 
 def _resolve_dest_path(config: Dict[str, Any], job: Dict[str, Any]) -> str:
@@ -85,6 +85,7 @@ def main(argv: List[str] | None = None) -> int:
         print(f"Expected download missing: {dest_path}", file=sys.stderr)
         return 1
 
+    _remove_manifest_files(os.path.dirname(dest_path))
     os.remove(dest_path)
 
     state_dir = config.get("state_dir", ".state")
@@ -109,6 +110,19 @@ def _remove_empty_parents(path: str, stop_at: str) -> None:
         if current == stop_at:
             break
         current = os.path.dirname(current)
+
+
+def _remove_manifest_files(path: str) -> None:
+    try:
+        entries = os.listdir(path)
+    except OSError:
+        return
+    for entry in entries:
+        if entry.startswith("manifest-") and entry.endswith(".json"):
+            try:
+                os.remove(os.path.join(path, entry))
+            except OSError:
+                continue
 
 
 if __name__ == "__main__":

@@ -8,11 +8,33 @@ A lean Python downloader with a plugin architecture for fetching resources only 
 - Copy `config.example.yaml` to `config.yaml` and edit the jobs.
 - Run: `uv run python -m src --config config.yaml`
 
+## Example commands
+
+```bash
+# Run with your main config
+uv run python -m src --config config.yaml
+
+# Run with the sample configs
+uv run python -m src --config test/configs/config.curl.yaml
+uv run python -m src --config test/configs/config.shell.yaml
+uv run python -m src --config test/configs/config.github.yaml
+uv run python -m src --config test/configs/config.git.yaml
+
+# Override downloads directory
+uv run python -m src --config config.yaml --downloads-dir download-test
+
+# Allow multiple prunes in one run (use with care)
+uv run python -m src --config config.yaml --allow-multiple-prunes
+
+# Validate configs
+uv run python -m src.config_check test/configs/config.github.yaml
+```
+
 ## Config inheritance
 
 You can define `job_defaults` to apply fields to all jobs. Each job also inherits
 missing fields from the previous job by default, so you only need to override
-what changes. The configs in `configs/` use this to avoid repeating `plugin` for
+what changes. The configs in `test/configs/` use this to avoid repeating `plugin` for
 each job.
 
 ## Job hooks
@@ -30,6 +52,19 @@ Each job can define optional scripts:
 
 Jobs default to `keep_versions: 3` unless overridden. Set `keep_versions` to a
 different value per job to keep more or fewer versions.
+
+## File handling and protections
+
+- Downloads are written to a temporary file and atomically moved into place once
+  complete.
+- For versioned jobs, each successful download goes into a new epoch-named
+  directory and includes a `manifest-<hash>.json` file with provenance metadata.
+- Downloaded files and manifests are marked read-only after each job completes.
+- When a version is pruned, it is moved into a `.graveyard/` directory under the
+  job’s version root rather than being deleted immediately.
+- Pruning is guarded: if more than one version would be removed in a single run
+  (indicating misconfiguration), the job raises an error and refuses to prune
+  unless you pass `--allow-multiple-prunes`.
 
 ## Full config reference
 
@@ -50,7 +85,7 @@ Jobs write to `downloads/<job name>/` by default unless you set `dest`, `dest_di
 
 ## Testing
 
-- Run: `uv run python -m unittest discover -s tests`
+- Run: `uv run python -m unittest discover -s test`
 - Run in parallel: `make test-parallel`
 
 ## Plugins

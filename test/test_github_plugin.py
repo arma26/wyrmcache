@@ -6,7 +6,7 @@ from unittest import mock
 
 from src.core import StateStore, run_job
 from src.plugins.github_release_plugin import GitHubReleasePlugin
-from tests.test_base import LoggedTestCase
+from test.test_base import LoggedTestCase
 
 
 class FakeResponse:
@@ -43,6 +43,7 @@ def _find_download(root: str, relative_path: str) -> str:
 
 class TestGitHubReleasePlugin(LoggedTestCase):
     def test_github_plugin_downloads_assets(self):
+        """Downloads release assets and updates state."""
         plugin = GitHubReleasePlugin()
         job = {
             "plugin": "github_release",
@@ -88,6 +89,7 @@ class TestGitHubReleasePlugin(LoggedTestCase):
             self.assertTrue(result.updated)
 
     def test_github_plugin_no_new_assets(self):
+        """Skips when versions match existing assets."""
         plugin = GitHubReleasePlugin()
         job = {
             "plugin": "github_release",
@@ -140,6 +142,7 @@ class TestGitHubReleasePlugin(LoggedTestCase):
             self.assertEqual(mocked.call_count, 1)
 
     def test_github_plugin_keep_versions_skips_same_hash(self):
+        """Keeps versions and skips same-hash updates."""
         plugin = GitHubReleasePlugin()
         job = {
             "plugin": "github_release",

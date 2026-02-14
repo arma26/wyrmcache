@@ -172,16 +172,35 @@ def _list_epoch_dirs(parent: str) -> List[int]:
     return epochs
 
 
-def prune_versions(parent: str, filename: str, keep_versions: int) -> None:
+def prune_versions(
+    parent: str,
+    filename: str,
+    keep_versions: int,
+    allow_multiple: bool = False,
+) -> None:
     if keep_versions <= 0:
         return
     version_dirs = sorted(_list_epoch_dirs(parent))
     if len(version_dirs) <= keep_versions:
         return
+    excess = len(version_dirs) - keep_versions
+    if excess > 1 and not allow_multiple:
+        raise RuntimeError(
+            f"refusing to prune {excess} versions under {parent}; check keep_versions"
+        )
+    if len(version_dirs) - excess < keep_versions:
+        raise RuntimeError(
+            f"refusing to prune below keep_versions={keep_versions} under {parent}"
+        )
+    trash_root = os.path.join(parent, ".graveyard")
     for epoch in version_dirs[:-keep_versions]:
         version_dir = os.path.join(parent, str(epoch))
         if os.path.isdir(version_dir):
-            shutil.rmtree(version_dir)
+            ensure_dir(trash_root)
+            trash_target = os.path.join(trash_root, str(epoch))
+            if os.path.exists(trash_target):
+                trash_target = os.path.join(trash_root, f"{epoch}-{int(time.time())}")
+            shutil.move(version_dir, trash_target)
 
 
 def finalize_download(
@@ -190,6 +209,7 @@ def finalize_download(
     keep_versions: Optional[int],
     base_version_root: Optional[str],
     base_relative_path: Optional[str],
+    allow_multiple_prunes: bool = False,
 ) -> Tuple[bool, Optional[str]]:
     final_path = dest_path
     if keep_versions:
@@ -210,8 +230,52 @@ def finalize_download(
         return False, final_path
 
     if keep_versions:
-        prune_versions(os.path.dirname(dest_path), os.path.basename(dest_path), keep_versions)
+        prune_versions(
+            os.path.dirname(dest_path),
+            os.path.basename(dest_path),
+            keep_versions,
+            allow_multiple=allow_multiple_prunes,
+        )
     return True, final_path
+
+
+def write_manifest(
+    final_path: str,
+    job_config: Dict[str, Any],
+    resource: RemoteResource,
+    plugin_name: str,
+    local_version: Optional[str],
+    remote_version: Optional[str],
+) -> str:
+    """Write a per-resource manifest alongside the downloaded file."""
+    manifest_key = f"{resource.key}:{resource.relative_path}"
+    manifest_name = f"manifest-{hashlib.md5(manifest_key.encode('utf-8')).hexdigest()}.json"
+    manifest_path = os.path.join(os.path.dirname(final_path), manifest_name)
+    effective_local = local_version if local_version is not None else remote_version
+    payload = {
+        "job_name": job_config.get("name", job_config.get("plugin", "job")),
+        "plugin": plugin_name,
+        "resource_key": resource.key,
+        "relative_path": resource.relative_path,
+        "final_path": final_path,
+        "downloaded_at": int(time.time()),
+        "local_version": effective_local,
+        "remote_version": remote_version,
+        "content_md5": md5sum(final_path),
+        "config_keep_versions": job_config.get("keep_versions"),
+    }
+    with open(manifest_path, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+    return manifest_path
+
+
+def make_read_only(path: str) -> None:
+    """Mark a file as read-only."""
+    try:
+        os.chmod(path, 0o444)
+    except OSError:
+        return
 
 
 def _remove_if_empty(path: str) -> None:
@@ -242,6 +306,8 @@ def resolve_job_config(job: Dict[str, Any], downloads_dir: str) -> Dict[str, Any
         if keep_versions <= 0:
             keep_versions = None
     job_config["keep_versions"] = keep_versions
+    if "allow_multiple_prunes" not in job_config:
+        job_config["allow_multiple_prunes"] = False
 
     name = job_config.get("name", job_config.get("plugin", "job"))
     plugin_name = job_config.get("plugin")
@@ -333,9 +399,21 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
             job_config.get("keep_versions"),
             base_root,
             relpath,
+            allow_multiple_prunes=job_config.get("allow_multiple_prunes", False),
         )
         if updated_flag:
             updated += 1
+            if final_path:
+                manifest_path = write_manifest(
+                    final_path,
+                    job_config,
+                    resource,
+                    plugin.name,
+                    local_version,
+                    resource.remote_version,
+                )
+                make_read_only(final_path)
+                make_read_only(manifest_path)
         else:
             skipped += 1
 
@@ -396,7 +474,9 @@ def _run_command(command: Optional[str], label: str) -> None:
     """Run a shell command and raise if it fails."""
     if not command:
         return
-    result = subprocess.run(command, shell=True, capture_output=True, text=True)
+    result = subprocess.run(
+        command, shell=True, capture_output=True, text=True, check=False
+    )
     if result.returncode != 0:
         stderr = result.stderr.strip() or result.stdout.strip()
         raise RuntimeError(f"{label} failed: {stderr or 'command failed'}")
@@ -426,7 +506,7 @@ def _version_override_says_same(
         env["LOCAL_VERSION"] = local_version
     if remote_version is not None:
         env["REMOTE_VERSION"] = remote_version
-    result = subprocess.run(command, shell=True, env=env)
+    result = subprocess.run(command, shell=True, env=env, check=False)
     if result.returncode == 0:
         return True
     if result.returncode == 1:

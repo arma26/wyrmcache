@@ -7,12 +7,17 @@ state_dir: .state
 # Base directory for downloads (default: "downloads")
 downloads_dir: downloads
 
+# Allow pruning multiple versions in a single run (default: false)
+allow_multiple_prunes: false
+
 # Defaults applied to every job (optional)
 job_defaults:
   # plugin name to use by default (required unless set per job)
   plugin: curl
   # keep the last N versions (default: 3)
   keep_versions: 3
+  # allow pruning multiple versions for this job (default: false)
+  allow_multiple_prunes: false
 
 # List of jobs (required)
 jobs:
@@ -20,6 +25,7 @@ jobs:
   - name: example-job
     plugin: curl # optional if job_defaults provides it
     keep_versions: 3 # optional, overrides default
+    allow_multiple_prunes: false # optional, overrides default
     # minimum run frequency: minute, hour, day, week, month, year
     frequency: hour
     # override frequency if the previous run failed
