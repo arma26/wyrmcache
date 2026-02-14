@@ -73,7 +73,7 @@ class GitHubReleasePlugin(Plugin):
 
 
 def _fetch_latest_release(repo: str, etag: Optional[str]) -> Optional[Dict[str, Any]]:
-    url = f"https://api.github.com/repos/{repo}/releases/latest"
+    url = f"https://api.github.com/repos/{repo}/releases"
     headers = {
         "Accept": "application/vnd.github+json",
         "User-Agent": "downloader",
@@ -90,10 +90,20 @@ def _fetch_latest_release(repo: str, etag: Optional[str]) -> Optional[Dict[str, 
             if response.status == 304:
                 return None
             body = response.read().decode("utf-8")
-            release = json.loads(body)
+            releases = json.loads(body)
+            if not releases:
+                return None
+            release = max(
+                releases,
+                key=lambda entry: entry.get("published_at") or entry.get("created_at") or "",
+            )
             release["_etag"] = response.headers.get("ETag")
             return release
     except urllib.error.HTTPError as exc:
         if exc.code == 304:
             return None
-        raise RuntimeError(f"GitHub API error: {exc.code}") from exc
+        if exc.code == 404:
+            raise RuntimeError(
+                f"GitHub API error: 404 (check repo '{repo}')"
+            ) from exc
+        raise RuntimeError(f"GitHub API error: {exc.code} for {repo}") from exc

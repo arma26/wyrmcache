@@ -5,5 +5,5 @@ job_defaults:
 jobs:
   - name: github-only
     repo: kelseyhightower/nocode
-    asset_regex: '\.zip$'
-    dest_dir: releases/owner-repo
+    asset_regex: '\.tar.gz$'
+    dest_dir: kelseyhightower/nocode

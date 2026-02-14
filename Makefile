@@ -1,4 +1,4 @@
-.PHONY: all run test test-parallel test-configs test-config-example test-config-github test-config-curl test-config-shell test-config-git test-config-all test-all run-configs run-config-example run-config-github run-config-curl run-config-shell run-config-git run-config-all run-all clean
+.PHONY: all run test test-parallel test-configs test-config-github test-config-curl test-config-shell test-config-git test-config-all test-all run-configs run-config-github run-config-curl run-config-shell run-config-git run-config-all run-all clean
 
 test:
 	uv run python -m unittest discover -s tests
@@ -8,10 +8,7 @@ test-parallel:
 
 test-all: test-configs test
 
-test-configs: test-config-example test-config-github test-config-curl test-config-shell test-config-git test-config-all
-
-test-config-example:
-	uv run python -m src.config_check config.example.yaml
+test-configs: test-config-github test-config-curl test-config-shell test-config-git test-config-all
 
 test-config-github:
 	uv run python -m src.config_check configs/config.github.yaml
@@ -28,10 +25,7 @@ test-config-git:
 test-config-all:
 	uv run python -m src.config_check configs/config.all.yaml
 
-run-configs: run-config-example run-config-github run-config-curl run-config-shell run-config-git run-config-all
-
-run-config-example:
-	uv run python -m src --config config.example.yaml
+run-configs: run-config-github run-config-curl run-config-shell run-config-git run-config-all
 
 run-config-github:
 	uv run python -m src --config configs/config.github.yaml
@@ -48,7 +42,7 @@ run-config-git:
 run-config-all:
 	uv run python -m src --config configs/config.all.yaml
 
-run: run-config-curl
+run: run-configs
 
 run-all: run-configs run-config-all
 

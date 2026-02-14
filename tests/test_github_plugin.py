@@ -64,8 +64,8 @@ class TestGitHubReleasePlugin(LoggedTestCase):
 
         def fake_urlopen(request, timeout=30):
             url = request.full_url
-            if url.endswith("/releases/latest"):
-                body = json.dumps(release_payload).encode("utf-8")
+            if url.endswith("/releases"):
+                body = json.dumps([release_payload]).encode("utf-8")
                 return FakeResponse(body, headers={"ETag": '"etag"'})
             return FakeResponse(b"content")
 
@@ -109,8 +109,8 @@ class TestGitHubReleasePlugin(LoggedTestCase):
 
         def fake_urlopen(request, timeout=30):
             url = request.full_url
-            if url.endswith("/releases/latest"):
-                body = json.dumps(release_payload).encode("utf-8")
+            if url.endswith("/releases"):
+                body = json.dumps([release_payload]).encode("utf-8")
                 return FakeResponse(body, headers={"ETag": '"etag"'})
             return FakeResponse(b"content")
 
@@ -176,10 +176,10 @@ class TestGitHubReleasePlugin(LoggedTestCase):
 
         def fake_urlopen(request, timeout=30):
             url = request.full_url
-            if url.endswith("/releases/latest"):
+            if url.endswith("/releases"):
                 payload = release_payloads[calls["release"]]
                 calls["release"] += 1
-                body = json.dumps(payload).encode("utf-8")
+                body = json.dumps([payload]).encode("utf-8")
                 return FakeResponse(body, headers={"ETag": '"etag"'})
             return FakeResponse(b"content")
 
