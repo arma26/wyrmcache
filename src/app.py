@@ -1,0 +1,148 @@
+import argparse
+import os
+import sys
+from typing import Any, Dict
+
+from .core import PluginRegistry, StateStore, run_job
+from .plugins import register_plugins
+
+
+def load_config(path: str) -> Dict[str, Any]:
+    try:
+        import yaml
+    except ImportError as exc:  # pragma: no cover - runtime dependency guard
+        raise RuntimeError("PyYAML is required. Install with: pip install pyyaml") from exc
+
+    with open(path, "r", encoding="utf-8") as handle:
+        data = yaml.safe_load(handle) or {}
+    if not isinstance(data, dict):
+        raise ValueError("Config must be a mapping at the top level")
+    return normalize_config(data)
+
+
+def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
+    job_defaults = config.get("job_defaults", {})
+    if job_defaults is None:
+        job_defaults = {}
+    if not isinstance(job_defaults, dict):
+        raise ValueError("Config job_defaults must be a mapping when provided")
+
+    jobs = config.get("jobs", [])
+    if jobs is None:
+        jobs = []
+    if not isinstance(jobs, list):
+        raise ValueError("Config jobs must be a list when provided")
+
+    normalized_jobs = []
+    previous_job: Dict[str, Any] | None = None
+    for job in jobs:
+        if not isinstance(job, dict):
+            raise ValueError("Each job must be a mapping")
+        merged = dict(job_defaults)
+        if previous_job:
+            for key, value in previous_job.items():
+                if key not in merged:
+                    merged[key] = value
+        for key, value in job.items():
+            merged[key] = value
+        normalized_jobs.append(merged)
+        previous_job = merged
+
+    return {**config, "jobs": normalized_jobs, "job_defaults": job_defaults}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Downloader with plugins")
+    parser.add_argument("--config", default="config.yaml", help="Path to config YAML")
+    parser.add_argument(
+        "--downloads-dir",
+        default=None,
+        help="Override downloads directory from config",
+    )
+    args = parser.parse_args(argv)
+
+    error_log_path = "errors.log"
+
+    if not os.path.exists(args.config):
+        print(_colorize(f"Config not found: {args.config}", "red"), file=sys.stderr)
+        return 2
+
+    print(f"Loading config: {args.config}", file=sys.stderr)
+    config = load_config(args.config)
+    downloads_dir = config.get("downloads_dir", "downloads")
+    if args.downloads_dir:
+        downloads_dir = args.downloads_dir
+    state_dir = config.get("state_dir", ".state")
+
+    print(f"Downloads dir: {downloads_dir}", file=sys.stderr)
+    print(f"State dir: {state_dir}", file=sys.stderr)
+
+    state = StateStore(os.path.join(state_dir, "state.json"))
+    state.load()
+
+    registry = PluginRegistry()
+    register_plugins(registry)
+
+    errors = 0
+    total_changed = 0
+    total_skipped = 0
+    jobs = config.get("jobs", [])
+    print(f"Jobs: {len(jobs)}", file=sys.stderr)
+    for job in jobs:
+        name = job.get("name", job.get("plugin", "job"))
+        plugin_name = job.get("plugin")
+        if not plugin_name:
+            print(_colorize(f"Job missing plugin: {name}", "red"), file=sys.stderr)
+            errors += 1
+            continue
+        try:
+            plugin = registry.get(plugin_name)
+            result = run_job(plugin, job, state, downloads_dir)
+            message = result.message
+            if result.updated:
+                message = _colorize(message, "green")
+            elif result.skipped:
+                message = _colorize(message, "yellow")
+            print(f"{name}: {message}")
+            print(
+                f"job={name} plugin={plugin_name} status=ok updated={result.updated} message={result.message}",
+                file=sys.stderr,
+            )
+            total_changed += result.changed
+            total_skipped += result.skipped
+            state.save()
+        except Exception as exc:
+            error_text = _colorize(str(exc), "red")
+            print(
+                f"job={name} plugin={plugin_name} status=error error={error_text}",
+                file=sys.stderr,
+            )
+            with open(error_log_path, "a", encoding="utf-8") as handle:
+                handle.write(
+                    f"job={name} plugin={plugin_name} status=error error={exc}\n"
+                )
+            errors += 1
+
+    summary_parts = [
+        "Summary:",
+        _colorize(f"downloaded={total_changed}", "green") if total_changed else "downloaded=0",
+        _colorize(f"skipped={total_skipped}", "yellow") if total_skipped else "skipped=0",
+        _colorize(f"errors={errors}", "red") if errors else "errors=0",
+    ]
+    summary = " ".join(summary_parts)
+    print(summary)
+
+    return 1 if errors else 0
+
+
+def _colorize(text: str, color: str) -> str:
+    colors = {
+        "red": "\x1b[31m",
+        "green": "\x1b[32m",
+        "yellow": "\x1b[33m",
+    }
+    reset = "\x1b[0m"
+    prefix = colors.get(color)
+    if not prefix:
+        return text
+    return f"{prefix}{text}{reset}"

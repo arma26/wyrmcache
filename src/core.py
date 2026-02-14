@@ -1,0 +1,414 @@
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass, field
+from typing import Any, Dict, Optional, List, Tuple
+
+
+@dataclass
+class PluginResult:
+    updated: bool
+    message: str
+    changed: int = 0
+    skipped: int = 0
+
+
+class Plugin:
+    name = ""
+
+    def list_resources(
+        self, job: Dict[str, Any], local_state: Dict[str, Any]
+    ) -> "ResourceListing":
+        raise NotImplementedError
+
+    def fetch(self, resource: "RemoteResource", temp_path: str) -> None:
+        raise NotImplementedError
+
+    def format_error(self, exc: Exception) -> str:
+        return str(exc)
+
+
+@dataclass
+class RemoteResource:
+    key: str
+    relative_path: str
+    remote_version: Optional[str]
+    local_version: Optional[str] = None
+    meta: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ResourceListing:
+    resources: List[RemoteResource]
+    message: Optional[str] = None
+    state_updates: Dict[str, Any] = field(default_factory=dict)
+
+
+class PluginRegistry:
+    def __init__(self) -> None:
+        self._plugins: Dict[str, Plugin] = {}
+
+    def register(self, plugin: Plugin) -> None:
+        if not plugin.name:
+            raise ValueError("Plugin must define a name")
+        self._plugins[plugin.name] = plugin
+
+    def get(self, name: str) -> Plugin:
+        if name not in self._plugins:
+            raise KeyError(f"Unknown plugin: {name}")
+        return self._plugins[name]
+
+
+class StateStore:
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.data: Dict[str, Any] = {"etags": {}, "plugins": {}}
+
+    def load(self) -> None:
+        if os.path.exists(self.path):
+            with open(self.path, "r", encoding="utf-8") as handle:
+                self.data = json.load(handle)
+
+    def save(self) -> None:
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with open(self.path, "w", encoding="utf-8") as handle:
+            json.dump(self.data, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+
+    def get_etag(self, key: str) -> Optional[str]:
+        return self.data.get("etags", {}).get(key)
+
+    def set_etag(self, key: str, value: Optional[str]) -> None:
+        if value is None:
+            return
+        self.data.setdefault("etags", {})[key] = value
+
+    def get_plugin_state(self, plugin: str) -> Dict[str, Any]:
+        return self.data.setdefault("plugins", {}).setdefault(plugin, {})
+
+
+def ensure_dir(path: str) -> None:
+    os.makedirs(path, exist_ok=True)
+
+
+def atomic_replace(temp_path: str, final_path: str) -> None:
+    if os.path.exists(final_path):
+        os.remove(temp_path)
+        raise FileExistsError(f"Destination exists: {final_path}")
+    try:
+        os.link(temp_path, final_path)
+    except FileExistsError as exc:
+        os.remove(temp_path)
+        raise FileExistsError(f"Destination exists: {final_path}") from exc
+    except OSError as exc:
+        os.remove(temp_path)
+        raise RuntimeError(f"Failed to move {temp_path} to {final_path}: {exc}") from exc
+    os.remove(temp_path)
+
+
+def download_to_temp(path: str) -> str:
+    directory = os.path.dirname(path)
+    ensure_dir(directory)
+    handle, temp_path = tempfile.mkstemp(prefix=".download-", dir=directory)
+    os.close(handle)
+    return temp_path
+
+
+def md5sum(path: str) -> str:
+    digest = hashlib.md5()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 64), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def latest_version_path(dest_path: str) -> Optional[str]:
+    parent = os.path.dirname(dest_path)
+    filename = os.path.basename(dest_path)
+    version_dirs = _list_epoch_dirs(parent)
+    if not version_dirs:
+        return None
+    latest = max(version_dirs)
+    candidate = os.path.join(parent, str(latest), filename)
+    if os.path.exists(candidate):
+        return candidate
+    return None
+
+
+def select_versioned_path(
+    dest_path: str, temp_path: str, keep_versions: int
+) -> Optional[str]:
+    latest_path = latest_version_path(dest_path)
+    if latest_path and md5sum(latest_path) == md5sum(temp_path):
+        return None
+
+    parent = os.path.dirname(dest_path)
+    filename = os.path.basename(dest_path)
+    epoch = int(time.time())
+    while True:
+        version_dir = os.path.join(parent, str(epoch))
+        if not os.path.exists(version_dir):
+            break
+        epoch += 1
+
+    ensure_dir(version_dir)
+    return os.path.join(version_dir, filename)
+
+
+def _list_epoch_dirs(parent: str) -> List[int]:
+    if not os.path.isdir(parent):
+        return []
+    epochs = []
+    for name in os.listdir(parent):
+        if not name.isdigit():
+            continue
+        path = os.path.join(parent, name)
+        if os.path.isdir(path):
+            epochs.append(int(name))
+    return epochs
+
+
+def prune_versions(parent: str, filename: str, keep_versions: int) -> None:
+    if keep_versions <= 0:
+        return
+    version_dirs = sorted(_list_epoch_dirs(parent))
+    if len(version_dirs) <= keep_versions:
+        return
+    for epoch in version_dirs[:-keep_versions]:
+        version_dir = os.path.join(parent, str(epoch))
+        if os.path.isdir(version_dir):
+            shutil.rmtree(version_dir)
+
+
+def finalize_download(
+    temp_path: str,
+    dest_path: str,
+    keep_versions: Optional[int],
+    base_version_root: Optional[str],
+    base_relative_path: Optional[str],
+) -> Tuple[bool, Optional[str]]:
+    final_path = dest_path
+    if keep_versions:
+        final_path = select_versioned_path(dest_path, temp_path, keep_versions)
+        if final_path is None:
+            os.remove(temp_path)
+            return False, None
+    elif base_version_root and base_relative_path:
+        latest_path = latest_versioned_file(base_version_root, base_relative_path)
+        if latest_path and md5sum(latest_path) == md5sum(temp_path):
+            os.remove(temp_path)
+            _remove_if_empty(os.path.dirname(dest_path))
+            return False, None
+
+    try:
+        atomic_replace(temp_path, final_path)
+    except FileExistsError:
+        return False, final_path
+
+    if keep_versions:
+        prune_versions(os.path.dirname(dest_path), os.path.basename(dest_path), keep_versions)
+    return True, final_path
+
+
+def _remove_if_empty(path: str) -> None:
+    try:
+        os.rmdir(path)
+    except OSError:
+        return
+
+
+def latest_versioned_file(base_root: str, relpath: str) -> Optional[str]:
+    version_dirs = sorted(_list_epoch_dirs(base_root), reverse=True)
+    for epoch in version_dirs:
+        candidate = os.path.join(base_root, str(epoch), relpath)
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
+def resolve_job_config(job: Dict[str, Any], downloads_dir: str) -> Dict[str, Any]:
+    job_config = dict(job)
+    keep_versions = job_config.get("keep_versions")
+    if keep_versions is not None:
+        try:
+            keep_versions = int(keep_versions)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("keep_versions must be an integer") from exc
+        if keep_versions <= 0:
+            keep_versions = None
+    job_config["keep_versions"] = keep_versions
+
+    name = job_config.get("name", job_config.get("plugin", "job"))
+    if "output_dir" not in job_config:
+        if keep_versions:
+            job_config["output_dir"] = os.path.join(downloads_dir, name)
+        else:
+            job_config["base_output_dir"] = os.path.join(downloads_dir, name)
+            epoch = int(time.time())
+            job_config["output_dir"] = os.path.join(
+                job_config["base_output_dir"], str(epoch)
+            )
+    return job_config
+
+
+def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_dir: str) -> PluginResult:
+    job_config = resolve_job_config(job, downloads_dir)
+    plugin_state = state.get_plugin_state(plugin.name)
+    versions = dict(plugin_state.get("versions", {}))
+    local_state = dict(plugin_state)
+    local_state["versions"] = dict(versions)
+    _run_command(job_config.get("pre_command"), "pre_command")
+    try:
+        listing = plugin.list_resources(job_config, local_state)
+    except Exception as exc:
+        raise RuntimeError(plugin.format_error(exc)) from exc
+    plugin_state.update(listing.state_updates)
+
+    if not listing.resources:
+        return PluginResult(
+            updated=False,
+            message=listing.message or "no resources",
+        )
+
+    updated = 0
+    skipped = 0
+    total = len(listing.resources)
+    for resource in listing.resources:
+        local_version = resource.local_version or versions.get(resource.key)
+        abs_dest_path = resolve_resource_path(
+            job_config,
+            resource.relative_path,
+        )
+        base_root, relpath = _base_version_parts(
+            abs_dest_path,
+            job_config.get("base_output_dir"),
+            job_config.get("output_dir"),
+        )
+        if resource.remote_version is not None and local_version == resource.remote_version:
+            skipped += 1
+            continue
+
+        ensure_dir(os.path.dirname(abs_dest_path))
+        temp_path = download_to_temp(abs_dest_path)
+        try:
+            plugin.fetch(resource, temp_path)
+        except Exception as exc:
+            raise RuntimeError(plugin.format_error(exc)) from exc
+
+        if _version_override_says_same(
+            job_config.get("version_compare_command"),
+            local_version,
+            resource.remote_version,
+            base_root,
+            relpath,
+            temp_path,
+        ):
+            os.remove(temp_path)
+            skipped += 1
+            continue
+
+        updated_flag, final_path = finalize_download(
+            temp_path,
+            abs_dest_path,
+            job_config.get("keep_versions"),
+            base_root,
+            relpath,
+        )
+        if updated_flag:
+            updated += 1
+        else:
+            skipped += 1
+
+        if resource.remote_version is not None:
+            versions[resource.key] = resource.remote_version
+
+    plugin_state["versions"] = versions
+
+    _run_command(job_config.get("post_command"), "post_command")
+    if updated:
+        if skipped:
+            return PluginResult(
+                updated=True,
+                message=f"downloaded {updated} resource(s), skipped {skipped}",
+                changed=updated,
+                skipped=skipped,
+            )
+        return PluginResult(
+            updated=True,
+            message=f"downloaded {updated} resource(s)",
+            changed=updated,
+        )
+    if skipped:
+        return PluginResult(
+            updated=False,
+            message=f"skipped {skipped} resource(s)",
+            skipped=skipped,
+        )
+    return PluginResult(updated=False, message="no new resources")
+
+
+def _base_version_parts(
+    dest_path: str, base_output_dir: Optional[str], output_dir: Optional[str]
+) -> Tuple[Optional[str], Optional[str]]:
+    if not base_output_dir or not output_dir:
+        return None, None
+    try:
+        rel = os.path.relpath(dest_path, output_dir)
+    except ValueError:
+        return None, None
+    if rel.startswith(".."):
+        return None, None
+    return base_output_dir, rel
+
+
+def resolve_resource_path(job_config: Dict[str, Any], relative_path: str) -> str:
+    if os.path.isabs(relative_path):
+        return relative_path
+    output_dir = job_config.get("output_dir")
+    if not output_dir:
+        raise ValueError("Job output_dir is required for relative paths")
+    return os.path.join(output_dir, relative_path)
+
+
+def _run_command(command: Optional[str], label: str) -> None:
+    if not command:
+        return
+    result = subprocess.run(command, shell=True, capture_output=True, text=True)
+    if result.returncode != 0:
+        stderr = result.stderr.strip() or result.stdout.strip()
+        raise RuntimeError(f"{label} failed: {stderr or 'command failed'}")
+
+
+def _version_override_says_same(
+    command: Optional[str],
+    local_version: Optional[str],
+    remote_version: Optional[str],
+    base_root: Optional[str],
+    relpath: Optional[str],
+    temp_path: str,
+) -> bool:
+    if not command:
+        return False
+    local_path = None
+    if base_root and relpath:
+        local_path = latest_versioned_file(base_root, relpath)
+    if not local_path or not os.path.exists(local_path):
+        return False
+
+    env = os.environ.copy()
+    env["LOCAL_PATH"] = local_path
+    env["REMOTE_PATH"] = temp_path
+    if local_version is not None:
+        env["LOCAL_VERSION"] = local_version
+    if remote_version is not None:
+        env["REMOTE_VERSION"] = remote_version
+    result = subprocess.run(command, shell=True, env=env)
+    if result.returncode == 0:
+        return True
+    if result.returncode == 1:
+        return False
+    raise RuntimeError(f"version_compare_command failed with {result.returncode}")

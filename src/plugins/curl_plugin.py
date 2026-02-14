@@ -1,0 +1,110 @@
+import os
+import subprocess
+import tempfile
+from typing import Any, Dict, Optional
+from urllib.parse import urlparse
+
+from ..core import Plugin, RemoteResource, ResourceListing
+
+
+class CurlPlugin(Plugin):
+    name = "curl"
+
+    def list_resources(
+        self, job: Dict[str, Any], local_state: Dict[str, Any]
+    ) -> ResourceListing:
+        url = job.get("url")
+        if not url:
+            raise ValueError("curl plugin requires 'url'")
+
+        dest = job.get("dest")
+        if not dest:
+            path = urlparse(url).path
+            dest = os.path.basename(path) or "download"
+
+        job_name = job.get("name", job.get("plugin", "job"))
+        resource_key = f"{job_name}:{url}:{dest}"
+
+        versions = local_state.get("versions", {})
+        local_version = versions.get(resource_key)
+        etag = local_version
+        remote_version = _fetch_etag(url, etag)
+
+        resource = RemoteResource(
+            key=resource_key,
+            relative_path=dest,
+            remote_version=remote_version,
+            local_version=local_version,
+            meta={"url": url},
+        )
+        return ResourceListing(resources=[resource])
+
+    def fetch(self, resource: RemoteResource, temp_path: str) -> None:
+        url = resource.meta["url"]
+        cmd = ["curl", "-sS", "-L", "-o", temp_path, url]
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr.strip() or "curl failed")
+
+
+def _parse_status(headers: str) -> Optional[int]:
+    lines = [line.strip() for line in headers.splitlines() if line.strip()]
+    status_line = None
+    for line in lines:
+        if line.upper().startswith("HTTP/"):
+            status_line = line
+    if not status_line:
+        return None
+    parts = status_line.split()
+    if len(parts) < 2:
+        return None
+    try:
+        return int(parts[1])
+    except ValueError:
+        return None
+
+
+def _extract_header(headers: str, header_name: str) -> Optional[str]:
+    header_name = header_name.lower()
+    for line in headers.splitlines():
+        if ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        if key.strip().lower() == header_name:
+            return value.strip()
+    return None
+
+
+def _fetch_etag(url: str, etag: Optional[str]) -> Optional[str]:
+    headers_path = _temp_headers_path()
+    try:
+        cmd = ["curl", "-sS", "-I", "-L", "-D", headers_path, "-o", os.devnull, url]
+        if etag:
+            cmd.extend(["-H", f"If-None-Match: {etag}"])
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr.strip() or "curl failed")
+        with open(headers_path, "r", encoding="utf-8") as handle:
+            headers = handle.read()
+    finally:
+        _safe_remove(headers_path)
+
+    status = _parse_status(headers)
+    if status == 304:
+        return etag
+    if status and 200 <= status < 300:
+        return _extract_header(headers, "etag")
+    raise RuntimeError(f"unexpected HTTP status: {status}")
+
+
+def _temp_headers_path() -> str:
+    handle, path = tempfile.mkstemp(prefix=".headers-")
+    os.close(handle)
+    return path
+
+
+def _safe_remove(path: str) -> None:
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        return

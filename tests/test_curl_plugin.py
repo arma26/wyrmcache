@@ -1,0 +1,157 @@
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+from src.core import StateStore, run_job
+from src.plugins.curl_plugin import CurlPlugin
+from tests.test_base import LoggedTestCase
+
+
+def _fake_run_status(status: int, etag: str | None = None, payload: str = "payload"):
+    def _run(cmd, capture_output, text):
+        if "-I" in cmd:
+            header_path = cmd[cmd.index("-D") + 1]
+            with open(header_path, "w", encoding="utf-8") as handle:
+                handle.write(f"HTTP/1.1 {status} OK\n")
+                if etag:
+                    handle.write(f"ETag: {etag}\n")
+            return mock.Mock(returncode=0, stderr="")
+        out_path = cmd[cmd.index("-o") + 1]
+        with open(out_path, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        return mock.Mock(returncode=0, stderr="")
+
+    return _run
+
+
+def _find_download(root: str, relative_path: str) -> str:
+    direct = os.path.join(root, relative_path)
+    if os.path.exists(direct):
+        return direct
+    for dirpath, _, filenames in os.walk(root):
+        if os.path.basename(relative_path) not in filenames:
+            continue
+        candidate = os.path.join(dirpath, os.path.basename(relative_path))
+        if candidate.endswith(relative_path):
+            return candidate
+    return direct
+
+
+class TestCurlPlugin(LoggedTestCase):
+    def test_curl_plugin_downloads_and_tracks_etag(self):
+        plugin = CurlPlugin()
+        job = {"plugin": "curl", "url": "https://example.com/file", "dest": "file.txt"}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+
+            with mock.patch("subprocess.run", side_effect=_fake_run_status(200, '"etag"')):
+                result = run_job(plugin, job, state, downloads)
+
+            dest_path = _find_download(downloads, "file.txt")
+            with open(dest_path, "r", encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), "payload")
+            versions = state.get_plugin_state("curl").get("versions", {})
+            self.assertEqual(
+                versions.get("curl:https://example.com/file:file.txt"),
+                '"etag"',
+            )
+            self.assertTrue(result.updated)
+
+    def test_curl_plugin_not_modified(self):
+        plugin = CurlPlugin()
+        job = {"plugin": "curl", "url": "https://example.com/file", "dest": "file.txt"}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.get_plugin_state("curl").setdefault("versions", {})[
+                "curl:https://example.com/file:file.txt"
+            ] = '"etag"'
+            downloads = os.path.join(tmp, "downloads")
+            dest_path = os.path.join(downloads, "curl", "1000", "file.txt")
+            os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+            with open(dest_path, "w", encoding="utf-8") as handle:
+                handle.write("old")
+
+            with mock.patch("subprocess.run", side_effect=_fake_run_status(304)):
+                result = run_job(plugin, job, state, downloads)
+
+            with open(dest_path, "r", encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), "old")
+            self.assertFalse(result.updated)
+
+    def test_curl_plugin_keep_versions_prunes_old(self):
+        plugin = CurlPlugin()
+        job = {
+            "plugin": "curl",
+            "url": "https://example.com/file",
+            "dest": "file.txt",
+            "keep_versions": 2,
+        }
+
+        payloads = ["one", "two", "three"]
+
+        def _run(cmd, capture_output, text):
+            if "-I" in cmd:
+                return _fake_run_status(200)(cmd, capture_output, text)
+            return _fake_run_status(200, payload=payloads.pop(0))(cmd, capture_output, text)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+
+            with mock.patch("subprocess.run", side_effect=_run), mock.patch(
+                "time.time", side_effect=[1000, 2000, 3000]
+            ):
+                run_job(plugin, job, state, downloads)
+                run_job(plugin, job, state, downloads)
+                run_job(plugin, job, state, downloads)
+
+            self.assertFalse(os.path.exists(os.path.join(downloads, "curl", "1000")))
+            with open(
+                os.path.join(downloads, "curl", "2000", "file.txt"),
+                "r",
+                encoding="utf-8",
+            ) as handle:
+                self.assertEqual(handle.read(), "two")
+            with open(
+                os.path.join(downloads, "curl", "3000", "file.txt"),
+                "r",
+                encoding="utf-8",
+            ) as handle:
+                self.assertEqual(handle.read(), "three")
+
+    def test_curl_plugin_keep_versions_skips_same_hash(self):
+        plugin = CurlPlugin()
+        job = {
+            "plugin": "curl",
+            "url": "https://example.com/file",
+            "dest": "file.txt",
+            "keep_versions": 5,
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+
+            with mock.patch("subprocess.run", side_effect=_fake_run_status(200, payload="same")), mock.patch(
+                "time.time", side_effect=[1000, 2000]
+            ):
+                first = run_job(plugin, job, state, downloads)
+                second = run_job(plugin, job, state, downloads)
+
+            self.assertTrue(first.updated)
+            self.assertFalse(second.updated)
+            version_dirs = sorted(
+                name for name in os.listdir(os.path.join(downloads, "curl")) if name.isdigit()
+            )
+            self.assertEqual(version_dirs, ["1000"])
+
+
+if __name__ == "__main__":
+    unittest.main()

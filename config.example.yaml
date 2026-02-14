@@ -1,0 +1,21 @@
+state_dir: .state
+downloads_dir: downloads
+job_defaults:
+  plugin: curl
+jobs:
+  - name: sample-file
+    url: https://www.google.com/robots.txt
+    dest: robots.txt
+  - name: sample-github-release
+    plugin: github_release
+    repo: owner/repo
+    asset_regex: '\.zip$'
+    dest_dir: releases/owner-repo
+  - name: sample-shell-output
+    plugin: shell
+    command: "date -u +%s"
+    version_command: "date -u +%s"
+    dest: shell/epoch.txt
+    pre_command: "echo preparing shell output"
+    post_command: "echo packaged shell output"
+    version_compare_command: "diff -q \"$LOCAL_PATH\" \"$REMOTE_PATH\" >/dev/null"

@@ -1,0 +1,11 @@
+[project]
+name = "downloader"
+version = "0.1.0"
+description = "Lean downloader with plugin architecture."
+requires-python = ">=3.10"
+dependencies = [
+  "pyyaml>=6.0",
+]
+
+[project.scripts]
+Downloader = "src.app:main"
