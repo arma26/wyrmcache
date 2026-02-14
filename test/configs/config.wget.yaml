@@ -1,0 +1,8 @@
+state_dir: .state
+downloads_dir: downloads
+job_defaults:
+  plugin: wget_crawler
+jobs:
+  - name: spider-example
+    url: https://lite.cnn.com/
+    wget_args: "--span-hosts -D lite.cnn.com --recursive --level=1 --force-html -e robots=off --page-requisites"

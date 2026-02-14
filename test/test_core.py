@@ -11,6 +11,16 @@ from test.test_base import LoggedTestCase
 
 
 class TestStateStore(LoggedTestCase):
+    def _build_version_tree(self, parent: str, epochs: list[int]) -> None:
+        for epoch in epochs:
+            version_dir = os.path.join(parent, str(epoch))
+            os.makedirs(version_dir, exist_ok=True)
+            file_path = os.path.join(version_dir, "file.txt")
+            with open(file_path, "w", encoding="utf-8") as handle:
+                handle.write(str(epoch))
+            os.utime(file_path, (epoch, epoch))
+            os.utime(version_dir, (epoch, epoch))
+
     def test_state_store_roundtrip(self):
         """Persists and reloads state data."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -367,31 +377,25 @@ class TestStateStore(LoggedTestCase):
             )
 
     def test_prune_versions_moves_to_graveyard(self):
-        """Moves a single pruned version into the graveyard."""
+        """Moves a single pruned version into the trash directory."""
         with tempfile.TemporaryDirectory() as tmp:
             parent = os.path.join(tmp, "job")
-            for epoch in [1000, 2000, 3000]:
-                version_dir = os.path.join(parent, str(epoch))
-                os.makedirs(version_dir, exist_ok=True)
-                with open(os.path.join(version_dir, "file.txt"), "w", encoding="utf-8") as handle:
-                    handle.write(str(epoch))
-                os.utime(version_dir, (epoch, epoch))
+            self._build_version_tree(parent, [1000, 2000, 3000])
             prune_versions(parent, "file.txt", keep_versions=2)
             self.assertFalse(os.path.isdir(os.path.join(parent, "1000")))
-            graveyard = os.path.join(parent, ".graveyard", "1000")
-            self.assertTrue(os.path.isdir(graveyard))
-            self.assertTrue(os.path.exists(os.path.join(graveyard, "file.txt")))
+            trash_dir = os.path.join(parent, ".to-be-deleted", "1000")
+            self.assertTrue(os.path.isdir(trash_dir))
+            self.assertTrue(os.path.exists(os.path.join(trash_dir, "file.txt")))
 
     def test_prune_versions_refuses_multiple_prunes(self):
         """Errors when a prune would remove multiple versions."""
         with tempfile.TemporaryDirectory() as tmp:
+            pass_parent = os.path.join(tmp, "pass")
+            self._build_version_tree(pass_parent, [1000, 2000, 3000])
+            prune_versions(pass_parent, "file.txt", keep_versions=2)
+
             parent = os.path.join(tmp, "job")
-            for epoch in [1000, 2000, 3000, 4000]:
-                version_dir = os.path.join(parent, str(epoch))
-                os.makedirs(version_dir, exist_ok=True)
-                with open(os.path.join(version_dir, "file.txt"), "w", encoding="utf-8") as handle:
-                    handle.write(str(epoch))
-                os.utime(version_dir, (epoch, epoch))
+            self._build_version_tree(parent, [1000, 2000, 3000, 4000])
             with self.assertRaises(RuntimeError):
                 prune_versions(parent, "file.txt", keep_versions=2)
 
@@ -399,12 +403,7 @@ class TestStateStore(LoggedTestCase):
         """Leaves keep_versions entries after pruning."""
         with tempfile.TemporaryDirectory() as tmp:
             parent = os.path.join(tmp, "job")
-            for epoch in [1000, 2000, 3000]:
-                version_dir = os.path.join(parent, str(epoch))
-                os.makedirs(version_dir, exist_ok=True)
-                with open(os.path.join(version_dir, "file.txt"), "w", encoding="utf-8") as handle:
-                    handle.write(str(epoch))
-                os.utime(version_dir, (epoch, epoch))
+            self._build_version_tree(parent, [1000, 2000, 3000])
             prune_versions(parent, "file.txt", keep_versions=2)
             remaining = [name for name in os.listdir(parent) if name.isdigit()]
             self.assertEqual(sorted(remaining), ["2000", "3000"])
@@ -413,27 +412,21 @@ class TestStateStore(LoggedTestCase):
         """Does not prune when versions are within keep_versions."""
         with tempfile.TemporaryDirectory() as tmp:
             parent = os.path.join(tmp, "job")
-            for epoch in [1000, 2000]:
-                version_dir = os.path.join(parent, str(epoch))
-                os.makedirs(version_dir, exist_ok=True)
-                with open(os.path.join(version_dir, "file.txt"), "w", encoding="utf-8") as handle:
-                    handle.write(str(epoch))
-                os.utime(version_dir, (epoch, epoch))
+            self._build_version_tree(parent, [1000, 2000])
             prune_versions(parent, "file.txt", keep_versions=2)
             remaining = sorted(name for name in os.listdir(parent) if name.isdigit())
             self.assertEqual(remaining, ["1000", "2000"])
-            self.assertFalse(os.path.exists(os.path.join(parent, ".graveyard")))
+            self.assertFalse(os.path.exists(os.path.join(parent, ".to-be-deleted")))
 
     def test_prune_versions_refuses_three_prunes(self):
         """Halts when three versions would be pruned."""
         with tempfile.TemporaryDirectory() as tmp:
+            pass_parent = os.path.join(tmp, "pass")
+            self._build_version_tree(pass_parent, [1000, 2000, 3000])
+            prune_versions(pass_parent, "file.txt", keep_versions=2)
+
             parent = os.path.join(tmp, "job")
-            for epoch in [1000, 2000, 3000, 4000, 5000]:
-                version_dir = os.path.join(parent, str(epoch))
-                os.makedirs(version_dir, exist_ok=True)
-                with open(os.path.join(version_dir, "file.txt"), "w", encoding="utf-8") as handle:
-                    handle.write(str(epoch))
-                os.utime(version_dir, (epoch, epoch))
+            self._build_version_tree(parent, [1000, 2000, 3000, 4000, 5000])
             with self.assertRaises(RuntimeError):
                 prune_versions(parent, "file.txt", keep_versions=2)
             remaining = sorted(name for name in os.listdir(parent) if name.isdigit())

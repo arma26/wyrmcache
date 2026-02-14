@@ -1,7 +1,10 @@
 downloads
 .jj
 .venv
-configs
 download*
 .state
 lazy*
+notes
+.py*
+__py*
+*.log

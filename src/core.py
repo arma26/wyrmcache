@@ -192,7 +192,7 @@ def prune_versions(
         raise RuntimeError(
             f"refusing to prune below keep_versions={keep_versions} under {parent}"
         )
-    trash_root = os.path.join(parent, ".graveyard")
+    trash_root = os.path.join(parent, ".to-be-deleted")
     for epoch in version_dirs[:-keep_versions]:
         version_dir = os.path.join(parent, str(epoch))
         if os.path.isdir(version_dir):
@@ -327,6 +327,10 @@ def resolve_job_config(job: Dict[str, Any], downloads_dir: str) -> Dict[str, Any
             job_config["output_dir"] = os.path.join(
                 job_config["base_output_dir"], str(epoch)
             )
+    output_dir = job_config.get("output_dir")
+    if "dest_dir" not in job_config and output_dir:
+        if os.path.basename(output_dir) != name:
+            job_config["dest_dir"] = name
     return job_config
 
 

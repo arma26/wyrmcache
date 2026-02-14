@@ -1,6 +1,6 @@
 # Downloader
 
-A lean Python downloader with a plugin architecture for fetching resources only when new versions are detected.
+A download archiver with plugin support and version retention.
 
 ## Quick Start
 
@@ -25,6 +25,9 @@ uv run python -m src --config config.yaml --downloads-dir download-test
 
 # Allow multiple prunes in one run (use with care)
 uv run python -m src --config config.yaml --allow-multiple-prunes
+
+# Ignore lockfile and force a run
+uv run python -m src --config config.yaml --ignore-lockfile
 
 # Validate configs
 uv run python -m src.config_check test/configs/config.github.yaml
@@ -60,11 +63,14 @@ different value per job to keep more or fewer versions.
 - For versioned jobs, each successful download goes into a new epoch-named
   directory and includes a `manifest-<hash>.json` file with provenance metadata.
 - Downloaded files and manifests are marked read-only after each job completes.
-- When a version is pruned, it is moved into a `.graveyard/` directory under the
+- When a version is pruned, it is moved into a `.to-be-deleted/` directory under the
   job’s version root rather than being deleted immediately.
 - Pruning is guarded: if more than one version would be removed in a single run
   (indicating misconfiguration), the job raises an error and refuses to prune
   unless you pass `--allow-multiple-prunes`.
+- To garbage-collect old pruned files, run:
+  `sh scripts/purge_to_be_deleted.sh` (dry run; optionally pass a root dir and age in days).
+  To delete, add `--confirm-delete`.
 
 ## Full config reference
 

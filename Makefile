@@ -14,19 +14,12 @@ test-configs:
 	uv run python -m test.shell_test test/configs/config.shell.yaml
 	uv run python -m test.git_test test/configs/config.git.yaml
 
-run-configs: run-config-github run-config-curl run-config-shell run-config-git
-
-run-config-github:
+run-configs:
 	uv run python -m src --config test/configs/config.github.yaml
-
-run-config-curl:
 	uv run python -m src --config test/configs/config.curl.yaml
-
-run-config-shell:
 	uv run python -m src --config test/configs/config.shell.yaml
-
-run-config-git:
 	uv run python -m src --config test/configs/config.git.yaml
+	uv run python -m src --config test/configs/config.wget.yaml
 
 run: run-configs
 

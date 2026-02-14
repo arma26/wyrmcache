@@ -1,0 +1,8 @@
+state_dir: .state
+downloads_dir: downloads
+job_defaults:
+  plugin: git
+jobs:
+  - name: git-only
+    url: https://github.com/kelseyhightower/nocode.git
+    dest: kelseyhightower/nocode.git

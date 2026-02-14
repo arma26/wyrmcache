@@ -60,15 +60,15 @@ jobs:
     version_command: "date -u +%s"
     dest: shell/epoch.txt
 
-  # wget_spider plugin
+  # wget_crawler plugin
   - name: spider-job
-    plugin: wget_spider
+    plugin: wget_crawler
     url: https://example.com
-    dest: spider/log.txt
-    level: 2
-    no_parent: true
-    args:
-      - --reject=*.png,*.jpg
+    dest: spider/log.txt # optional, defaults to spider.log
+    dest_dir: spider # optional, prepends to dest
+    # ignore non-zero wget exit codes (default: false)
+    ignore_wget_exit_codes: false
+    wget_args: "--reject=*.png,*.jpg"
 
   # git plugin
   - name: git-job

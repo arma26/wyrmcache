@@ -85,7 +85,7 @@ class TestShellPlugin(LoggedTestCase):
             downloads = os.path.join(tmp, "downloads")
             with mock.patch("subprocess.run", side_effect=_run):
                 first = run_job(plugin, job, state, downloads)
-                time.sleep(2)
+                time.sleep(1)
                 second = run_job(plugin, job, state, downloads)
 
             self.assertTrue(first.updated)

@@ -1,7 +1,0 @@
-Create a python application with a plugin structure.
-It will download new versions of files that are detected.
-the plugins will allow different types of download resources to be fetched.
-the default plugin will just use curl, add support for checking etags
-add another plugin for github api to fetch releases from a repository
-add a todo for xml and sitemap downloading recursively
-The main app should be lean and offload most complexity to plugins, unless it's a feature needed across all plugins

@@ -1,0 +1,41 @@
+#!/bin/sh
+set -eu
+
+ROOT_DIR="."
+AGE_DAYS="30"
+CONFIRM_DELETE="false"
+
+usage() {
+  echo "Usage: $0 [root_dir] [age_days] [--confirm-delete]" 1>&2
+}
+
+for arg in "$@"; do
+  case "$arg" in
+    --confirm-delete)
+      CONFIRM_DELETE="true"
+      ;;
+    -*)
+      usage
+      exit 2
+      ;;
+    *)
+      if [ "$ROOT_DIR" = "." ]; then
+        ROOT_DIR="$arg"
+      elif [ "$AGE_DAYS" = "30" ]; then
+        AGE_DAYS="$arg"
+      else
+        usage
+        exit 2
+      fi
+      ;;
+  esac
+done
+
+find "$ROOT_DIR" -type d -name ".to-be-deleted" -print0 | while IFS= read -r -d '' dir; do
+  if [ "$CONFIRM_DELETE" = "true" ]; then
+    find "$dir" -type f -mtime "+$AGE_DAYS" -print0 | xargs -0 rm -f
+    find "$dir" -type d -empty -print0 | xargs -0 rmdir 2>/dev/null || true
+  else
+    find "$dir" -type f -mtime "+$AGE_DAYS" -print
+  fi
+done

@@ -3,6 +3,7 @@ import os
 import sys
 import time
 from typing import Any, Dict
+import atexit
 
 from .core import PluginRegistry, StateStore, job_key_for_config, run_job
 from .plugins import register_plugins
@@ -36,18 +37,19 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
 
     normalized_jobs = []
     previous_job: Dict[str, Any] | None = None
-    allow_multiple_prunes = config.get("allow_multiple_prunes", False)
+    allow_multiple_prunes = bool(config.get("allow_multiple_prunes", False))
     for job in jobs:
-        if allow_multiple_prunes and "allow_multiple_prunes" not in job:
-            job["allow_multiple_prunes"] = True
         if not isinstance(job, dict):
             raise ValueError("Each job must be a mapping")
+        job_copy = dict(job)
         merged = dict(job_defaults)
+        if allow_multiple_prunes and "allow_multiple_prunes" not in job_copy:
+            merged["allow_multiple_prunes"] = True
         if previous_job:
             for key, value in previous_job.items():
                 if key not in merged:
                     merged[key] = value
-        for key, value in job.items():
+        for key, value in job_copy.items():
             merged[key] = value
         normalized_jobs.append(merged)
         previous_job = merged
@@ -68,6 +70,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Allow pruning more than one version in a single run",
     )
+    parser.add_argument(
+        "--ignore-lockfile",
+        action="store_true",
+        help="Ignore an existing lockfile and run anyway",
+    )
     args = parser.parse_args(argv)
 
     error_log_path = "errors.log"
@@ -84,6 +91,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.allow_multiple_prunes:
         config["allow_multiple_prunes"] = True
     state_dir = config.get("state_dir", ".state")
+    lock_path = os.path.join(state_dir, "downloader.lock")
+    if not args.ignore_lockfile:
+        try:
+            os.makedirs(state_dir, exist_ok=True)
+            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(str(os.getpid()))
+        except FileExistsError:
+            message = f"Lockfile exists: {lock_path} (use --ignore-lockfile to override)"
+            print(_colorize(message, "red"), file=sys.stderr)
+            print(message)
+            return 2
+        atexit.register(_release_lock, lock_path)
 
     print(f"Downloads dir: {downloads_dir}", file=sys.stderr)
     print(f"State dir: {state_dir}", file=sys.stderr)
@@ -173,6 +193,13 @@ def main(argv: list[str] | None = None) -> int:
     print(summary)
 
     return 1 if errors else 0
+
+
+def _release_lock(path: str) -> None:
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        return
 
 
 def _colorize(text: str, color: str) -> str:
