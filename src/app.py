@@ -1,9 +1,10 @@
 import argparse
 import os
 import sys
+import time
 from typing import Any, Dict
 
-from .core import PluginRegistry, StateStore, run_job
+from .core import PluginRegistry, StateStore, job_key_for_config, run_job
 from .plugins import register_plugins
 
 
@@ -117,6 +118,11 @@ def main(argv: list[str] | None = None) -> int:
                 f"job={name} plugin={plugin_name} status=error error={error_text}",
                 file=sys.stderr,
             )
+            if job.get("frequency") or job.get("frequency_on_failure"):
+                job_key = job_key_for_config(job)
+                plugin_state = state.get_plugin_state(plugin_name)
+                plugin_state.setdefault("last_status", {})[job_key] = "error"
+                plugin_state.setdefault("last_run", {})[job_key] = time.time()
             with open(error_log_path, "a", encoding="utf-8") as handle:
                 handle.write(
                     f"job={name} plugin={plugin_name} status=error error={exc}\n"

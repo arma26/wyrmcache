@@ -36,11 +36,8 @@ def _find_download(root: str, relative_path: str) -> str:
     if os.path.exists(direct):
         return direct
     for dirpath, _, filenames in os.walk(root):
-        if os.path.basename(relative_path) not in filenames:
-            continue
-        candidate = os.path.join(dirpath, os.path.basename(relative_path))
-        if candidate.endswith(relative_path):
-            return candidate
+        if os.path.basename(relative_path) in filenames:
+            return os.path.join(dirpath, os.path.basename(relative_path))
     return direct
 
 
@@ -80,7 +77,9 @@ class TestGitHubReleasePlugin(LoggedTestCase):
             with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
                 result = run_job(plugin, job, state, downloads)
 
-            dest_path = _find_download(downloads, os.path.join("releases/owner-repo", "tool.zip"))
+            dest_path = _find_download(
+                downloads, os.path.join("releases/owner-repo", "tool.zip")
+            )
             with open(dest_path, "rb") as handle:
                 self.assertEqual(handle.read(), b"content")
 

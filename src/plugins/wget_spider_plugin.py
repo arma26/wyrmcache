@@ -1,6 +1,6 @@
 import hashlib
 import subprocess
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from ..core import Plugin, RemoteResource, ResourceListing
 

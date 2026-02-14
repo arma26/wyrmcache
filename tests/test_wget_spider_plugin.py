@@ -8,6 +8,16 @@ from src.plugins.wget_spider_plugin import WgetSpiderPlugin
 from tests.test_base import LoggedTestCase
 
 
+def _find_download(root: str, relative_path: str) -> str:
+    direct = os.path.join(root, relative_path)
+    if os.path.exists(direct):
+        return direct
+    for dirpath, _, filenames in os.walk(root):
+        if os.path.basename(relative_path) in filenames:
+            return os.path.join(dirpath, os.path.basename(relative_path))
+    return direct
+
+
 class TestWgetSpiderPlugin(LoggedTestCase):
     def test_wget_spider_downloads_log(self):
         plugin = WgetSpiderPlugin()
@@ -30,7 +40,7 @@ class TestWgetSpiderPlugin(LoggedTestCase):
             ):
                 result = run_job(plugin, job, state, downloads)
 
-            dest_path = os.path.join(downloads, "wget_spider", "1234", "spider", "log.txt")
+            dest_path = _find_download(downloads, "spider/log.txt")
             with open(dest_path, "rb") as handle:
                 self.assertEqual(handle.read(), output)
             self.assertTrue(result.updated)

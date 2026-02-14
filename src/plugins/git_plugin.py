@@ -1,0 +1,82 @@
+import hashlib
+import os
+import shutil
+import subprocess
+from typing import Any, Dict
+
+from ..core import Plugin, RemoteResource, ResourceListing
+
+
+class GitPlugin(Plugin):
+    name = "git"
+
+    def list_resources(
+        self, job: Dict[str, Any], local_state: Dict[str, Any]
+    ) -> ResourceListing:
+        url = job.get("url")
+        if not url:
+            raise ValueError("git plugin requires 'url'")
+
+        dest = job.get("dest")
+        if not dest:
+            raise ValueError("git plugin requires 'dest'")
+        if _is_abs_path(dest):
+            raise ValueError("git plugin dest must be a relative path")
+
+        job_name = job.get("name", job.get("plugin", "job"))
+        resource_key = f"{job_name}:{url}:{dest}"
+
+        versions = local_state.get("versions", {})
+        local_version = versions.get(resource_key)
+        ls_remote = _run_ls_remote(url)
+        remote_version = hashlib.md5(ls_remote).hexdigest()
+
+        resource = RemoteResource(
+            key=resource_key,
+            relative_path=os.path.join(dest, ".mirror-status"),
+            remote_version=remote_version,
+            local_version=local_version,
+            meta={"url": url, "ls_remote": ls_remote},
+        )
+        return ResourceListing(resources=[resource])
+
+    def fetch(self, resource: RemoteResource, temp_path: str) -> None:
+        url = resource.meta["url"]
+        repo_dir = os.path.dirname(temp_path)
+        head_path = os.path.join(repo_dir, "HEAD")
+        if not os.path.exists(head_path):
+            if os.path.exists(repo_dir):
+                shutil.rmtree(repo_dir)
+            os.makedirs(os.path.dirname(repo_dir), exist_ok=True)
+            result = subprocess.run(
+                ["git", "clone", "--mirror", url, repo_dir],
+                capture_output=True,
+                text=True,
+            )
+        else:
+            result = subprocess.run(
+                ["git", "-C", repo_dir, "remote", "update", "--prune"],
+                capture_output=True,
+                text=True,
+            )
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr.strip() or "git mirror failed")
+
+        os.makedirs(repo_dir, exist_ok=True)
+        with open(temp_path, "wb") as handle:
+            handle.write(resource.meta.get("ls_remote", b""))
+
+    def format_error(self, exc: Exception) -> str:
+        return f"git plugin error: {exc}"
+
+
+def _run_ls_remote(url: str) -> bytes:
+    result = subprocess.run(["git", "ls-remote", url], capture_output=True)
+    if result.returncode != 0:
+        stderr = result.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(stderr or "git ls-remote failed")
+    return result.stdout
+
+
+def _is_abs_path(path: str) -> bool:
+    return path.startswith("/") or path.startswith("\\")

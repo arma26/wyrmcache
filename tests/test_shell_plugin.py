@@ -1,5 +1,6 @@
 import os
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -57,6 +58,35 @@ class TestShellPlugin(LoggedTestCase):
                 result = run_job(plugin, job, state, downloads)
 
             self.assertFalse(result.updated)
+
+    def test_shell_plugin_second_output_updates(self):
+        plugin = ShellPlugin()
+        job = {
+            "plugin": "shell",
+            "command": "date -u +%S",
+            "version_command": "date -u +%S",
+            "dest": "output.txt",
+        }
+
+        version_values = [b"01", b"02"]
+        output_values = [b"sec1", b"sec2"]
+
+        def _run(cmd, shell, capture_output):
+            if cmd == "date -u +%S":
+                value = version_values.pop(0) if version_values else b"03"
+                return mock.Mock(returncode=0, stdout=value, stderr=b"")
+            return mock.Mock(returncode=0, stdout=output_values.pop(0), stderr=b"")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("subprocess.run", side_effect=_run):
+                first = run_job(plugin, job, state, downloads)
+                time.sleep(2)
+                second = run_job(plugin, job, state, downloads)
+
+            self.assertTrue(first.updated)
+            self.assertTrue(second.updated)
 
 
 if __name__ == "__main__":

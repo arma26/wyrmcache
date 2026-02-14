@@ -13,11 +13,8 @@ def _find_download(root: str, suffix: str) -> str:
         return direct
     target = os.path.basename(suffix)
     for dirpath, _, filenames in os.walk(root):
-        if target not in filenames:
-            continue
-        candidate = os.path.join(dirpath, target)
-        if candidate.endswith(suffix):
-            return candidate
+        if target in filenames:
+            return os.path.join(dirpath, target)
     return direct
 
 

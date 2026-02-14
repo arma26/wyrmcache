@@ -231,8 +231,9 @@ def latest_versioned_file(base_root: str, relpath: str) -> Optional[str]:
 
 
 def resolve_job_config(job: Dict[str, Any], downloads_dir: str) -> Dict[str, Any]:
+    """Return a normalized job config with defaults and output paths applied."""
     job_config = dict(job)
-    keep_versions = job_config.get("keep_versions")
+    keep_versions = job_config.get("keep_versions", 3)
     if keep_versions is not None:
         try:
             keep_versions = int(keep_versions)
@@ -243,8 +244,16 @@ def resolve_job_config(job: Dict[str, Any], downloads_dir: str) -> Dict[str, Any
     job_config["keep_versions"] = keep_versions
 
     name = job_config.get("name", job_config.get("plugin", "job"))
+    plugin_name = job_config.get("plugin")
+    use_epoch_dirs = job_config.get("use_epoch_dirs", True)
+    if plugin_name == "git":
+        use_epoch_dirs = False
+    job_config["use_epoch_dirs"] = use_epoch_dirs
     if "output_dir" not in job_config:
-        if keep_versions:
+        if not use_epoch_dirs:
+            job_config["output_dir"] = os.path.join(downloads_dir, name)
+            job_config["keep_versions"] = None
+        elif keep_versions:
             job_config["output_dir"] = os.path.join(downloads_dir, name)
         else:
             job_config["base_output_dir"] = os.path.join(downloads_dir, name)
@@ -256,11 +265,19 @@ def resolve_job_config(job: Dict[str, Any], downloads_dir: str) -> Dict[str, Any
 
 
 def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_dir: str) -> PluginResult:
+    """Execute a job using the plugin workflow and update state."""
     job_config = resolve_job_config(job, downloads_dir)
     plugin_state = state.get_plugin_state(plugin.name)
     versions = dict(plugin_state.get("versions", {}))
     local_state = dict(plugin_state)
     local_state["versions"] = dict(versions)
+    job_frequency = _effective_frequency(job_config, plugin_state)
+    if job_frequency and _should_skip_frequency(job_config, plugin_state, job_frequency):
+        return PluginResult(
+            updated=False,
+            message=f"skipped by frequency ({job_frequency})",
+            skipped=1,
+        )
     _run_command(job_config.get("pre_command"), "pre_command")
     try:
         listing = plugin.list_resources(job_config, local_state)
@@ -276,7 +293,6 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
 
     updated = 0
     skipped = 0
-    total = len(listing.resources)
     for resource in listing.resources:
         local_version = resource.local_version or versions.get(resource.key)
         abs_dest_path = resolve_resource_path(
@@ -327,6 +343,7 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
             versions[resource.key] = resource.remote_version
 
     plugin_state["versions"] = versions
+    _update_job_run_status(plugin_state, job_config, job_frequency, "ok")
 
     _run_command(job_config.get("post_command"), "post_command")
     if updated:
@@ -366,15 +383,17 @@ def _base_version_parts(
 
 
 def resolve_resource_path(job_config: Dict[str, Any], relative_path: str) -> str:
+    """Build an absolute path for a resource from a relative path."""
     if os.path.isabs(relative_path):
         return relative_path
     output_dir = job_config.get("output_dir")
     if not output_dir:
         raise ValueError("Job output_dir is required for relative paths")
-    return os.path.join(output_dir, relative_path)
+    return os.path.abspath(os.path.join(output_dir, relative_path))
 
 
 def _run_command(command: Optional[str], label: str) -> None:
+    """Run a shell command and raise if it fails."""
     if not command:
         return
     result = subprocess.run(command, shell=True, capture_output=True, text=True)
@@ -391,6 +410,7 @@ def _version_override_says_same(
     relpath: Optional[str],
     temp_path: str,
 ) -> bool:
+    """Return True when the override command treats local/remote as the same."""
     if not command:
         return False
     local_path = None
@@ -412,3 +432,80 @@ def _version_override_says_same(
     if result.returncode == 1:
         return False
     raise RuntimeError(f"version_compare_command failed with {result.returncode}")
+
+
+def _effective_frequency(job_config: Dict[str, Any], plugin_state: Dict[str, Any]) -> Optional[str]:
+    """Return the frequency to apply, honoring failure overrides."""
+    job_frequency = job_config.get("frequency")
+    if not job_frequency:
+        return None
+    job_key = job_key_for_config(job_config)
+    last_status = plugin_state.get("last_status", {}).get(job_key)
+    override = job_config.get("frequency_on_failure")
+    if last_status == "error" and override:
+        return override
+    return job_frequency
+
+
+def _should_skip_frequency(
+    job_config: Dict[str, Any], plugin_state: Dict[str, Any], frequency: str
+) -> bool:
+    """Return True when the last run is too recent for the frequency."""
+    job_key = job_key_for_config(job_config)
+    last_run = plugin_state.get("last_run", {}).get(job_key)
+    if last_run is None:
+        return False
+    min_interval = _frequency_seconds(frequency)
+    return (time.time() - last_run) < min_interval
+
+
+def _update_job_run_status(
+    plugin_state: Dict[str, Any],
+    job_config: Dict[str, Any],
+    frequency: Optional[str],
+    status: str,
+) -> None:
+    """Persist last run time and status when frequency tracking is enabled."""
+    if not frequency:
+        return
+    job_key = job_key_for_config(job_config)
+    plugin_state.setdefault("last_run", {})[job_key] = time.time()
+    plugin_state.setdefault("last_status", {})[job_key] = status
+
+
+def _frequency_seconds(value: str) -> int:
+    """Convert frequency value to minimum seconds between runs."""
+    normalized = value.strip().lower()
+    aliases = {
+        "min": "minute",
+        "mins": "minute",
+        "minute": "minute",
+        "minutes": "minute",
+        "hour": "hour",
+        "hours": "hour",
+        "day": "day",
+        "days": "day",
+        "week": "week",
+        "weeks": "week",
+        "month": "month",
+        "months": "month",
+        "year": "year",
+        "years": "year",
+    }
+    unit = aliases.get(normalized)
+    if not unit:
+        raise ValueError(f"Unknown frequency: {value}")
+    return {
+        "minute": 60,
+        "hour": 60 * 60,
+        "day": 60 * 60 * 24,
+        "week": 60 * 60 * 24 * 7,
+        "month": 60 * 60 * 24 * 30,
+        "year": 60 * 60 * 24 * 365,
+    }[unit]
+
+
+def job_key_for_config(job_config: Dict[str, Any]) -> str:
+    """Return a stable key for job frequency tracking."""
+    name = job_config.get("name", job_config.get("plugin", "job"))
+    return f"{job_config.get('plugin', 'job')}:{name}"

@@ -176,6 +176,142 @@ class TestStateStore(LoggedTestCase):
                 result = run_job(plugin, job, state, downloads)
             self.assertFalse(result.updated)
 
+    def test_run_job_skips_duplicate_destination(self):
+        class StaticPlugin(Plugin):
+            name = "static"
+
+            def list_resources(self, job, local_state):
+                return ResourceListing(
+                    resources=[
+                        RemoteResource(
+                            key="res",
+                            relative_path="file.txt",
+                            remote_version="v2",
+                            local_version="v1",
+                        )
+                    ]
+                )
+
+            def fetch(self, resource, temp_path):
+                with open(temp_path, "w", encoding="utf-8") as handle:
+                    handle.write("data")
+
+        plugin = StaticPlugin()
+        with tempfile.TemporaryDirectory() as tmp:
+            output_dir = os.path.join(tmp, "out")
+            os.makedirs(output_dir, exist_ok=True)
+            with open(os.path.join(output_dir, "file.txt"), "w", encoding="utf-8") as handle:
+                handle.write("existing")
+            job = {"plugin": "static", "output_dir": output_dir, "keep_versions": 0}
+            state = StateStore(os.path.join(tmp, "state.json"))
+            result = run_job(plugin, job, state, os.path.join(tmp, "downloads"))
+            self.assertFalse(result.updated)
+            self.assertEqual(result.skipped, 1)
+
+    def test_run_job_version_compare_command_error(self):
+        class StaticPlugin(Plugin):
+            name = "static"
+
+            def list_resources(self, job, local_state):
+                return ResourceListing(
+                    resources=[
+                        RemoteResource(
+                            key="res",
+                            relative_path="file.txt",
+                            remote_version="v2",
+                            local_version="v1",
+                        )
+                    ]
+                )
+
+            def fetch(self, resource, temp_path):
+                with open(temp_path, "w", encoding="utf-8") as handle:
+                    handle.write("data")
+
+        plugin = StaticPlugin()
+        job = {
+            "plugin": "static",
+            "version_compare_command": "exit 2",
+            "keep_versions": 0,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            local_path = os.path.join(tmp, "downloads", "static", "1000", "file.txt")
+            os.makedirs(os.path.dirname(local_path), exist_ok=True)
+            with open(local_path, "w", encoding="utf-8") as handle:
+                handle.write("data")
+            with self.assertRaises(RuntimeError):
+                run_job(plugin, job, state, os.path.join(tmp, "downloads"))
+
+    def test_run_job_frequency_skips(self):
+        class StaticPlugin(Plugin):
+            name = "static"
+
+            def list_resources(self, job, local_state):
+                return ResourceListing(
+                    resources=[
+                        RemoteResource(
+                            key="res",
+                            relative_path="file.txt",
+                            remote_version="v2",
+                            local_version="v1",
+                        )
+                    ]
+                )
+
+            def fetch(self, resource, temp_path):
+                raise AssertionError("fetch should not be called when frequency skips")
+
+        plugin = StaticPlugin()
+        job = {"plugin": "static", "frequency": "hour"}
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            plugin_state = state.get_plugin_state("static")
+            plugin_state.setdefault("last_run", {})["static:static"] = 1000
+            with mock.patch("time.time", return_value=1000 + 60):
+                result = run_job(plugin, job, state, os.path.join(tmp, "downloads"))
+            self.assertFalse(result.updated)
+            self.assertEqual(result.skipped, 1)
+
+    def test_run_job_frequency_override_on_failure(self):
+        class StaticPlugin(Plugin):
+            name = "static"
+
+            def list_resources(self, job, local_state):
+                return ResourceListing(
+                    resources=[
+                        RemoteResource(
+                            key="res",
+                            relative_path="file.txt",
+                            remote_version="v2",
+                            local_version="v1",
+                        )
+                    ]
+                )
+
+            def fetch(self, resource, temp_path):
+                with open(temp_path, "w", encoding="utf-8") as handle:
+                    handle.write("data")
+
+        plugin = StaticPlugin()
+        job = {
+            "plugin": "static",
+            "frequency": "hour",
+            "frequency_on_failure": "minute",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            plugin_state = state.get_plugin_state("static")
+            plugin_state.setdefault("last_run", {})["static:static"] = 1000
+            plugin_state.setdefault("last_status", {})["static:static"] = "error"
+            with mock.patch("time.time", return_value=1061):
+                result = run_job(plugin, job, state, os.path.join(tmp, "downloads"))
+            self.assertTrue(result.updated)
+            self.assertEqual(
+                plugin_state.get("last_status", {}).get("static:static"),
+                "ok",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

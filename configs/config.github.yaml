@@ -4,6 +4,6 @@ job_defaults:
   plugin: github_release
 jobs:
   - name: github-only
-    repo: owner/repo
+    repo: kelseyhightower/nocode
     asset_regex: '\.zip$'
     dest_dir: releases/owner-repo

@@ -26,6 +26,15 @@ Each job can define optional scripts:
   and `REMOTE_VERSION` in the environment. Exit `0` to treat the files as the
   same, `1` to treat them as different.
 
+## Version retention
+
+Jobs default to `keep_versions: 3` unless overridden. Set `keep_versions` to a
+different value per job to keep more or fewer versions.
+
+## Full config reference
+
+See `CONFIG.md` for the full, commented config reference and defaults.
+
 Example:
 
 ```yaml
@@ -35,13 +44,14 @@ job_defaults:
 jobs:
   - name: first
   - name: second
-    inherit: true
 ```
-  - Jobs write to `downloads/<job name>/` by default unless you set `dest`, `dest_dir`, or absolute paths.
+
+Jobs write to `downloads/<job name>/` by default unless you set `dest`, `dest_dir`, or absolute paths.
 
 ## Testing
 
 - Run: `uv run python -m unittest discover -s tests`
+- Run in parallel: `make test-parallel`
 
 ## Plugins
 
