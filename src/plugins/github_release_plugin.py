@@ -62,7 +62,7 @@ class GitHubReleasePlugin(Plugin):
 
     def fetch(self, resource: RemoteResource, temp_path: str) -> None:
         url = resource.meta["url"]
-        request = urllib.request.Request(url, headers={"User-Agent": "downloader"})
+        request = urllib.request.Request(url, headers={"User-Agent": "wyrmcache"})
         with urllib.request.urlopen(request, timeout=60) as response:
             with open(temp_path, "wb") as handle:
                 while True:
@@ -76,7 +76,7 @@ def _fetch_latest_release(repo: str, etag: Optional[str]) -> Optional[Dict[str, 
     url = f"https://api.github.com/repos/{repo}/releases"
     headers = {
         "Accept": "application/vnd.github+json",
-        "User-Agent": "downloader",
+        "User-Agent": "wyrmcache",
     }
     token = os.getenv("GITHUB_TOKEN")
     if token:

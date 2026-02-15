@@ -58,7 +58,7 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Downloader with plugins")
+    parser = argparse.ArgumentParser(description="Wyrmcache with plugins")
     parser.add_argument("--config", default="config.yaml", help="Path to config YAML")
     parser.add_argument(
         "--downloads-dir",
@@ -91,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.allow_multiple_prunes:
         config["allow_multiple_prunes"] = True
     state_dir = config.get("state_dir", ".state")
-    lock_path = os.path.join(state_dir, "downloader.lock")
+    lock_path = os.path.join(state_dir, "wyrmcache.lock")
     if not args.ignore_lockfile:
         try:
             os.makedirs(state_dir, exist_ok=True)

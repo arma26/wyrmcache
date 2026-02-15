@@ -1,5 +1,7 @@
 # Config Reference
 
+## Global settings
+
 ```yaml
 # Path to the state directory (default: ".state")
 state_dir: .state
@@ -18,7 +20,13 @@ job_defaults:
   keep_versions: 3
   # allow pruning multiple versions for this job (default: false)
   allow_multiple_prunes: false
+  # disable versioned output (default: false)
+  disable_versioning: false
+```
 
+## Job settings
+
+```yaml
 # List of jobs (required)
 jobs:
   # Common job fields
@@ -26,6 +34,14 @@ jobs:
     plugin: curl # optional if job_defaults provides it
     keep_versions: 3 # optional, overrides default
     allow_multiple_prunes: false # optional, overrides default
+    # disable versioned output (default: false)
+    disable_versioning: false
+    # control whether epoch directories are used (default: true unless disabled)
+    use_epoch_dirs: true
+    # override the output directory for this job
+    output_dir: downloads/example-job
+    # optional directory prefix for relative dest paths
+    dest_dir: example-job
     # minimum run frequency: minute, hour, day, week, month, year
     frequency: hour
     # override frequency if the previous run failed
@@ -37,6 +53,12 @@ jobs:
     # Compare local vs remote after a temp download.
     # Exit 0 to treat as same; 1 to treat as different.
     version_compare_command: "diff -q \"$LOCAL_PATH\" \"$REMOTE_PATH\" >/dev/null"
+```
+
+## Plugin settings
+
+```yaml
+# Plugin-specific fields (examples below)
 
     # Plugin-specific fields (examples below)
 
@@ -44,21 +66,23 @@ jobs:
   - name: curl-job
     plugin: curl
     url: https://example.com/file.txt
-    dest: example/file.txt # relative path under output_dir
+    dest: example/file.txt # optional, defaults to URL basename
+    dest_dir: curl-job # optional, prepends to dest
 
   # github_release plugin
   - name: github-job
     plugin: github_release
     repo: owner/repo
-    asset_regex: '\.zip$'
-    dest_dir: releases/owner-repo
+    asset_regex: '\.zip$' # optional, filter asset names
+    dest_dir: releases/owner-repo # optional, defaults to repo name
 
   # shell plugin
   - name: shell-job
     plugin: shell
     command: "date -u +%s"
-    version_command: "date -u +%s"
-    dest: shell/epoch.txt
+    version_command: "date -u +%s" # optional, defaults to command output hash
+    dest: shell/epoch.txt # required
+    dest_dir: shell-job # optional, prepends to dest
 
   # wget_crawler plugin
   - name: spider-job
@@ -67,7 +91,13 @@ jobs:
     dest: spider/log.txt # optional, defaults to spider.log
     dest_dir: spider # optional, prepends to dest
     # ignore non-zero wget exit codes (default: false)
+    # wget will sometimes cause Make to fail the build
     ignore_wget_exit_codes: false
+    # disable versioned output (default: false)
+    disable_versioning: false
+    # write wget output to a log file alongside dest (default: true)
+    wget_log: true
+    # full argument string passed to wget
     wget_args: "--reject=*.png,*.jpg"
 
   # git plugin
@@ -76,3 +106,10 @@ jobs:
     url: https://example.com/repo.git
     dest: repos/example.git
 ```
+
+## CLI flags
+
+- `--config PATH`: override config file path (default: `config.yaml`)
+- `--downloads-dir DIR`: override `downloads_dir` from the config
+- `--allow-multiple-prunes`: allow pruning more than one version in a single run
+- `--ignore-lockfile`: ignore an existing lockfile and run anyway

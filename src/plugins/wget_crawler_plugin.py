@@ -32,8 +32,13 @@ class WgetCrawlerPlugin(Plugin):
         versions = local_state.get("versions", {})
         local_version = versions.get(resource_key)
 
-        _ensure_output_dirs(job, dest)
-        output = _run_spider(url, job)
+        job_with_log = dict(job)
+        if job.get("wget_log", True):
+            job_with_log["wget_log_path"] = os.path.join(
+                job.get("output_dir", "."), _log_path_for_dest(dest)
+            )
+        _ensure_output_dirs(job_with_log, dest)
+        output = _run_spider(url, job_with_log)
         remote_version = hashlib.md5(output).hexdigest()
 
         resource = RemoteResource(
@@ -46,7 +51,11 @@ class WgetCrawlerPlugin(Plugin):
         return ResourceListing(resources=[resource])
 
     def fetch(self, resource: RemoteResource, temp_path: str) -> None:
-        job = resource.meta["job"]
+        job = dict(resource.meta["job"])
+        if job.get("wget_log", True):
+            job["wget_log_path"] = os.path.join(
+                job.get("output_dir", "."), _log_path_for_dest(resource.relative_path)
+            )
         _ensure_output_dirs(job, resource.relative_path)
         output = _run_spider(resource.meta["url"], job)
         with open(temp_path, "wb") as handle:
@@ -64,6 +73,14 @@ def _run_spider(url: str, job: Dict[str, Any]) -> bytes:
 
     cwd = job.get("output_dir")
     result = subprocess.run(cmd, capture_output=True, check=False, cwd=cwd)
+    log_path = job.get("wget_log_path")
+    if log_path:
+        try:
+            with open(log_path, "wb") as handle:
+                handle.write(result.stdout + result.stderr)
+        except OSError as exc:
+            if not job.get("ignore_wget_exit_codes"):
+                raise RuntimeError(f"failed to write wget log: {exc}") from exc
     if result.returncode != 0:
         if not job.get("ignore_wget_exit_codes"):
             stderr = result.stderr.decode("utf-8", errors="replace").strip()
@@ -89,6 +106,12 @@ def _normalize_wget_args(extra_args: Any) -> List[str]:
                 normalized.append(str(arg))
         return normalized
     return [str(extra_args)]
+
+
+def _log_path_for_dest(dest: str) -> str:
+    if dest.endswith(".log"):
+        return dest[: -len(".log")] + ".wget.log"
+    return dest + ".log"
 
 
 def _ensure_output_dirs(job: Dict[str, Any], dest: str) -> None:

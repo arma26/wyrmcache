@@ -3,6 +3,9 @@ downloads_dir: downloads
 job_defaults:
   plugin: wget_crawler
 jobs:
-  - name: spider-example
+  - name: crawler-example
     url: https://lite.cnn.com/
-    wget_args: "--span-hosts -D lite.cnn.com --recursive --level=1 --force-html -e robots=off --page-requisites"
+    ignore_wget_exit_codes: true
+    dest: lite.cnn.com
+    disable_versioning: true
+    wget_args: "--span-hosts -Dlite.cnn.com --recursive --level=1 --force-html -e robots=off --page-requisites --convert-links --adjust-extension --timestamping"

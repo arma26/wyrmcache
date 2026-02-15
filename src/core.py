@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import base64
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, List, Tuple
 
@@ -172,6 +173,15 @@ def _list_epoch_dirs(parent: str) -> List[int]:
     return epochs
 
 
+def _next_epoch_dir(parent: str) -> str:
+    epoch = int(time.time())
+    while True:
+        version_dir = os.path.join(parent, str(epoch))
+        if not os.path.exists(version_dir):
+            return version_dir
+        epoch += 1
+
+
 def prune_versions(
     parent: str,
     filename: str,
@@ -263,6 +273,9 @@ def write_manifest(
         "remote_version": remote_version,
         "content_md5": md5sum(final_path),
         "config_keep_versions": job_config.get("keep_versions"),
+        "job_config_b64": base64.b64encode(
+            json.dumps(job_config, sort_keys=True).encode("utf-8")
+        ).decode("ascii"),
     }
     with open(manifest_path, "w", encoding="utf-8") as handle:
         json.dump(payload, handle, indent=2, sort_keys=True)
@@ -306,6 +319,9 @@ def resolve_job_config(job: Dict[str, Any], downloads_dir: str) -> Dict[str, Any
         if keep_versions <= 0:
             keep_versions = None
     job_config["keep_versions"] = keep_versions
+    if job_config.get("disable_versioning"):
+        job_config["keep_versions"] = None
+        job_config["use_epoch_dirs"] = False
     if "allow_multiple_prunes" not in job_config:
         job_config["allow_multiple_prunes"] = False
 
@@ -313,6 +329,8 @@ def resolve_job_config(job: Dict[str, Any], downloads_dir: str) -> Dict[str, Any
     plugin_name = job_config.get("plugin")
     use_epoch_dirs = job_config.get("use_epoch_dirs", True)
     if plugin_name == "git":
+        use_epoch_dirs = False
+    if job_config.get("disable_versioning"):
         use_epoch_dirs = False
     job_config["use_epoch_dirs"] = use_epoch_dirs
     if "output_dir" not in job_config:
@@ -327,8 +345,25 @@ def resolve_job_config(job: Dict[str, Any], downloads_dir: str) -> Dict[str, Any
             job_config["output_dir"] = os.path.join(
                 job_config["base_output_dir"], str(epoch)
             )
+    if (
+        plugin_name == "wget_crawler"
+        and job_config.get("keep_versions")
+        and not job_config.get("disable_versioning")
+    ):
+        version_root = job_config.get("output_dir", os.path.join(downloads_dir, name))
+        version_dir = _next_epoch_dir(version_root)
+        job_config["version_root"] = version_root
+        job_config["output_dir"] = version_dir
+        job_config["output_dir_is_versioned"] = True
+        job_config["prune_keep_versions"] = job_config.get("keep_versions")
+        job_config["keep_versions"] = None
+        job_config["use_epoch_dirs"] = False
     output_dir = job_config.get("output_dir")
-    if "dest_dir" not in job_config and output_dir:
+    if (
+        "dest_dir" not in job_config
+        and output_dir
+        and not job_config.get("output_dir_is_versioned")
+    ):
         if os.path.basename(output_dir) != name:
             job_config["dest_dir"] = name
     return job_config
@@ -418,6 +453,14 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
                 )
                 make_read_only(final_path)
                 make_read_only(manifest_path)
+            prune_keep = job_config.get("prune_keep_versions")
+            if prune_keep:
+                prune_versions(
+                    job_config.get("version_root", os.path.dirname(abs_dest_path)),
+                    os.path.basename(abs_dest_path),
+                    prune_keep,
+                    allow_multiple=job_config.get("allow_multiple_prunes", False),
+                )
         else:
             skipped += 1
 

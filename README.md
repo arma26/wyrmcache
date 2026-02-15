@@ -1,4 +1,4 @@
-# Downloader
+# Wyrmcache
 
 A download archiver with plugin support and version retention.
 

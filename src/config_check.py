@@ -29,7 +29,7 @@ def validate_config(config: Dict[str, Any]) -> List[str]:
 
 
 def main(argv: List[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Validate downloader config files")
+    parser = argparse.ArgumentParser(description="Validate Wyrmcache config files")
     parser.add_argument("config", help="Path to config YAML")
     args = parser.parse_args(argv)
 

@@ -71,7 +71,7 @@ class TestLockfile(LoggedTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = os.path.join(tmp, "state")
             os.makedirs(state_dir, exist_ok=True)
-            lock_path = os.path.join(state_dir, "downloader.lock")
+            lock_path = os.path.join(state_dir, "wyrmcache.lock")
             with open(lock_path, "w", encoding="utf-8") as handle:
                 handle.write("99999")
             config_path = os.path.join(tmp, "config.yaml")
@@ -87,7 +87,7 @@ class TestLockfile(LoggedTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = os.path.join(tmp, "state")
             os.makedirs(state_dir, exist_ok=True)
-            lock_path = os.path.join(state_dir, "downloader.lock")
+            lock_path = os.path.join(state_dir, "wyrmcache.lock")
             with open(lock_path, "w", encoding="utf-8") as handle:
                 handle.write("99999")
             config_path = os.path.join(tmp, "config.yaml")

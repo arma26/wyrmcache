@@ -1,4 +1,4 @@
-.PHONY: all run test test-parallel test-configs test-config-github test-config-curl test-config-shell test-config-git test-all run-configs run-config-github run-config-curl run-config-shell run-config-git run-all clean
+.PHONY: all run test run-wget test-parallel test-configs test-config-github test-config-curl test-config-shell test-config-git test-all run-configs run-config-github run-config-curl run-config-shell run-config-git run-all clean
 
 test:
 	uv run python -m unittest discover -s test
@@ -19,6 +19,9 @@ run-configs:
 	uv run python -m src --config test/configs/config.curl.yaml
 	uv run python -m src --config test/configs/config.shell.yaml
 	uv run python -m src --config test/configs/config.git.yaml
+	uv run python -m src --config test/configs/config.wget.yaml
+
+run-wget:
 	uv run python -m src --config test/configs/config.wget.yaml
 
 run: run-configs

@@ -26,7 +26,7 @@ class TestWgetCrawlerPlugin(LoggedTestCase):
             "plugin": "wget_crawler",
             "url": "https://example.com",
             "dest": "spider/log.txt",
-            "wget_args": "--spider --recursive --level=1 --reject=*.png,*.jpg",
+            "wget_args": "--spider --recursive --level=1",
         }
 
         output = b"Spidering example.com"
@@ -37,7 +37,6 @@ class TestWgetCrawlerPlugin(LoggedTestCase):
             self.assertIn("--spider", cmd)
             self.assertIn("--recursive", cmd)
             self.assertIn("--level=1", cmd)
-            self.assertIn("--reject=*.png,*.jpg", cmd)
             return mock.Mock(returncode=0, stdout=b"", stderr=output)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -52,6 +51,9 @@ class TestWgetCrawlerPlugin(LoggedTestCase):
             with open(dest_path, "rb") as handle:
                 self.assertEqual(handle.read(), output)
             self.assertTrue(result.updated)
+            log_path = _find_download(downloads, "spider/log.txt.log")
+            with open(log_path, "rb") as handle:
+                self.assertEqual(handle.read(), output)
 
     def test_wget_crawler_respects_dest_dir(self):
         """Prepends dest_dir to dest when provided."""

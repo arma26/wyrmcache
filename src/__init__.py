@@ -1,1 +1,1 @@
-"""Downloader application with pluggable fetchers."""
+"""Wyrmcache application with pluggable fetchers."""
