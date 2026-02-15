@@ -19,6 +19,14 @@
 - When introducing a language, add formatter and linter configuration at the repo root (for example, `.editorconfig`, `prettier`, or `ruff`) and document indentation (2 vs 4 spaces), line length, and naming patterns.
 - Keep file and directory names lowercase with hyphens (e.g., `data-loader/`) unless the chosen ecosystem has stronger conventions.
 
+## Coding Preferences Observed
+
+- Prefer guard clauses with explicit errors over deep nesting.
+- Favor standard library tooling and minimal dependencies.
+- Keep helpers small and focused; prefer readable control flow over cleverness.
+- Use atomic file operations and explicit temp/cleanup steps.
+- Use `unittest` with direct assertions and descriptive test docstrings.
+
 ## Testing Guidelines
 
 - No testing framework or coverage requirements are defined yet.

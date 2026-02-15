@@ -1,5 +1,5 @@
 [project]
-name = "downloader"
+name = "Wyrmcache"
 version = "0.1.0"
 description = "Lean downloader with plugin architecture."
 requires-python = ">=3.10"
