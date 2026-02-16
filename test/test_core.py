@@ -432,6 +432,17 @@ class TestStateStore(LoggedTestCase):
             remaining = sorted(name for name in os.listdir(parent) if name.isdigit())
             self.assertEqual(remaining, ["1000", "2000", "3000", "4000", "5000"])
 
+    def test_prune_versions_protects_epochs(self):
+        """Keeps protected epochs even when they are the oldest."""
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = os.path.join(tmp, "job")
+            self._build_version_tree(parent, [1000, 2000, 3000, 4000])
+            prune_versions(parent, "file.txt", keep_versions=2, protected_versions=[1000])
+            remaining = sorted(name for name in os.listdir(parent) if name.isdigit())
+            self.assertEqual(remaining, ["1000", "3000", "4000"])
+            trash_dir = os.path.join(parent, ".to-be-deleted", "2000")
+            self.assertTrue(os.path.isdir(trash_dir))
+
 
 if __name__ == "__main__":
     unittest.main()

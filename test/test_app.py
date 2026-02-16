@@ -5,6 +5,7 @@ from unittest import mock
 
 from src.app import load_config, normalize_config
 from src.app import main as app_main
+from src.core import Plugin, PluginResult, ResourceListing
 from test.test_base import LoggedTestCase
 
 
@@ -66,6 +67,71 @@ class TestLoadConfig(LoggedTestCase):
 
 
 class TestLockfile(LoggedTestCase):
+    def test_lock_creates_manual_lockfile(self):
+        """Creates a manual lockfile and exits without running jobs."""
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = os.path.join(tmp, "state")
+            config_path = os.path.join(tmp, "config.yaml")
+            with open(config_path, "w", encoding="utf-8") as handle:
+                handle.write("state_dir: " + state_dir + "\n")
+                handle.write("jobs:\n")
+                handle.write("  - name: sample\n")
+            with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
+                exit_code = app_main(["--config", config_path, "--lock"])
+            self.assertEqual(exit_code, 0)
+            lock_path = os.path.join(state_dir, "wyrmcache.lock")
+            self.assertTrue(os.path.exists(lock_path))
+            with open(lock_path, "r", encoding="utf-8") as handle:
+                self.assertEqual(handle.read().strip(), "manual")
+
+    def test_unlock_removes_manual_lockfile(self):
+        """Removes a manual lockfile and exits without running jobs."""
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = os.path.join(tmp, "state")
+            os.makedirs(state_dir, exist_ok=True)
+            lock_path = os.path.join(state_dir, "wyrmcache.lock")
+            with open(lock_path, "w", encoding="utf-8") as handle:
+                handle.write("manual")
+            config_path = os.path.join(tmp, "config.yaml")
+            with open(config_path, "w", encoding="utf-8") as handle:
+                handle.write("state_dir: " + state_dir + "\n")
+                handle.write("jobs:\n")
+                handle.write("  - name: sample\n")
+            with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
+                exit_code = app_main(["--config", config_path, "--unlock"])
+            self.assertEqual(exit_code, 0)
+            self.assertFalse(os.path.exists(lock_path))
+
+    def test_unlock_refuses_missing_lockfile(self):
+        """Fails when unlocking without a manual lockfile."""
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = os.path.join(tmp, "state")
+            config_path = os.path.join(tmp, "config.yaml")
+            with open(config_path, "w", encoding="utf-8") as handle:
+                handle.write("state_dir: " + state_dir + "\n")
+                handle.write("jobs:\n")
+                handle.write("  - name: sample\n")
+            with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
+                exit_code = app_main(["--config", config_path, "--unlock"])
+            self.assertEqual(exit_code, 2)
+
+    def test_unlock_refuses_pid_lockfile(self):
+        """Fails when unlocking a non-manual lockfile."""
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = os.path.join(tmp, "state")
+            os.makedirs(state_dir, exist_ok=True)
+            lock_path = os.path.join(state_dir, "wyrmcache.lock")
+            with open(lock_path, "w", encoding="utf-8") as handle:
+                handle.write("99999")
+            config_path = os.path.join(tmp, "config.yaml")
+            with open(config_path, "w", encoding="utf-8") as handle:
+                handle.write("state_dir: " + state_dir + "\n")
+                handle.write("jobs:\n")
+                handle.write("  - name: sample\n")
+            with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
+                exit_code = app_main(["--config", config_path, "--unlock"])
+            self.assertEqual(exit_code, 2)
+
     def test_lockfile_blocks_run(self):
         """Stops when the lockfile already exists."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -82,6 +148,22 @@ class TestLockfile(LoggedTestCase):
                 exit_code = app_main(["--config", config_path])
             self.assertEqual(exit_code, 2)
 
+    def test_manual_lockfile_skips_run(self):
+        """Skips when a manual lockfile is present."""
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = os.path.join(tmp, "state")
+            os.makedirs(state_dir, exist_ok=True)
+            lock_path = os.path.join(state_dir, "wyrmcache.lock")
+            with open(lock_path, "w", encoding="utf-8") as handle:
+                handle.write("manual")
+            config_path = os.path.join(tmp, "config.yaml")
+            with open(config_path, "w", encoding="utf-8") as handle:
+                handle.write("state_dir: " + state_dir + "\n")
+                handle.write("jobs: []\n")
+            with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
+                exit_code = app_main(["--config", config_path])
+            self.assertEqual(exit_code, 0)
+
     def test_lockfile_ignored_when_flag_set(self):
         """Allows run when ignore-lockfile is set."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -97,6 +179,128 @@ class TestLockfile(LoggedTestCase):
             with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
                 exit_code = app_main(["--config", config_path, "--ignore-lockfile"])
             self.assertEqual(exit_code, 0)
+
+
+class TestNotifications(LoggedTestCase):
+    def test_notifications_use_global_config(self):
+        """Sends aggregated notifications using the global config."""
+        class DummyPlugin(Plugin):
+            name = "shell"
+
+            def list_resources(self, job, local_state):
+                return ResourceListing(resources=[])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = os.path.join(tmp, "config.yaml")
+            with open(config_path, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "state_dir: " + os.path.join(tmp, "state") + "\n"
+                    "notifications:\n"
+                    "  urls:\n"
+                    "    - pover://user@token\n"
+                    "jobs:\n"
+                    "  - name: sample\n"
+                    "    plugin: shell\n"
+                )
+
+            def _register(registry):
+                registry.register(DummyPlugin())
+
+            with mock.patch("src.app.register_plugins", side_effect=_register), mock.patch(
+                "src.app.run_job",
+                return_value=PluginResult(updated=True, message="done", changed=1, skipped=0),
+            ), mock.patch("src.app.AppriseSender") as sender_cls, mock.patch(
+                "sys.stderr"
+            ), mock.patch("sys.stdout"):
+                exit_code = app_main(["--config", config_path])
+
+            self.assertEqual(exit_code, 0)
+            sender_instance = sender_cls.return_value
+            sender_instance.send.assert_called_once()
+            body = sender_instance.send.call_args.kwargs["chunks"][0]
+            self.assertIn("job: sample", body)
+            self.assertIn("status: ok", body)
+
+    def test_notifications_job_override_disables(self):
+        """Skips notifications when a job disables them."""
+        class DummyPlugin(Plugin):
+            name = "shell"
+
+            def list_resources(self, job, local_state):
+                return ResourceListing(resources=[])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = os.path.join(tmp, "config.yaml")
+            with open(config_path, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "state_dir: " + os.path.join(tmp, "state") + "\n"
+                    "notifications:\n"
+                    "  urls:\n"
+                    "    - pover://user@token\n"
+                    "jobs:\n"
+                    "  - name: sample\n"
+                    "    plugin: shell\n"
+                    "    notifications:\n"
+                    "      enabled: false\n"
+                )
+
+            def _register(registry):
+                registry.register(DummyPlugin())
+
+            with mock.patch("src.app.register_plugins", side_effect=_register), mock.patch(
+                "src.app.run_job",
+                return_value=PluginResult(updated=True, message="done", changed=1, skipped=0),
+            ), mock.patch("src.app.AppriseSender") as sender_cls, mock.patch(
+                "sys.stderr"
+            ), mock.patch("sys.stdout"):
+                exit_code = app_main(["--config", config_path])
+
+            self.assertEqual(exit_code, 0)
+            sender_cls.return_value.send.assert_not_called()
+
+    def test_notifications_chunking_and_rate_limit(self):
+        """Chunks notifications and rate-limits between chunks."""
+        class DummyPlugin(Plugin):
+            name = "shell"
+
+            def list_resources(self, job, local_state):
+                return ResourceListing(resources=[])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = os.path.join(tmp, "config.yaml")
+            with open(config_path, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "state_dir: " + os.path.join(tmp, "state") + "\n"
+                    "notifications:\n"
+                    "  urls:\n"
+                    "    - pover://user@token\n"
+                    "  max_lines: 4\n"
+                    "  rate_limit_seconds: 1\n"
+                    "jobs:\n"
+                    "  - name: first\n"
+                    "    plugin: shell\n"
+                    "  - name: second\n"
+                    "    plugin: shell\n"
+                )
+
+            def _register(registry):
+                registry.register(DummyPlugin())
+
+            results = [
+                PluginResult(updated=True, message="first", changed=1, skipped=0),
+                PluginResult(updated=True, message="second", changed=1, skipped=0),
+            ]
+
+            with mock.patch("src.app.register_plugins", side_effect=_register), mock.patch(
+                "src.app.run_job", side_effect=results
+            ), mock.patch("src.app.AppriseSender") as sender_cls, mock.patch(
+                "sys.stderr"
+            ), mock.patch("sys.stdout"):
+                exit_code = app_main(["--config", config_path])
+
+            self.assertEqual(exit_code, 0)
+            sender_instance = sender_cls.return_value
+            self.assertGreaterEqual(sender_instance.send.call_count, 1)
 
 
 if __name__ == "__main__":

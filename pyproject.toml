@@ -4,9 +4,8 @@ version = "0.1.0"
 description = "Lean downloader with plugin architecture."
 requires-python = ">=3.10"
 dependencies = [
+  "apprise>=1.8.0",
   "pyyaml>=6.0",
-  "pytest>=8.2.0",
-  "pytest-xdist>=3.6.1",
 ]
 
 [project.scripts]

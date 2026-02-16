@@ -1,18 +1,14 @@
-.PHONY: all run test run-wget test-parallel test-configs test-config-github test-config-curl test-config-shell test-config-git test-all run-configs run-config-github run-config-curl run-config-shell run-config-git run-all clean
+.PHONY: all clean run run-all run-configs run-wget
+.PHONY: test test-all test-scenarios test-notifications test-notifications-live test-configs
 
-test:
-	uv run python -m unittest discover -s test
+all: test-all run-all
 
-test-parallel:
-	uv run pytest -q -n auto test
+clean:
+	rm -rf downloads download-test
 
-test-all: test-configs test
+run: run-configs
 
-test-configs:
-	uv run python -m src.config_check test/configs/config.github.yaml
-	uv run python -m test.curl_test test/configs/config.curl.yaml
-	uv run python -m test.shell_test test/configs/config.shell.yaml
-	uv run python -m test.git_test test/configs/config.git.yaml
+run-all: run-configs
 
 run-configs:
 	uv run python -m src --config test/configs/config.github.yaml
@@ -24,11 +20,24 @@ run-configs:
 run-wget:
 	uv run python -m src --config test/configs/config.wget.yaml
 
-run: run-configs
+test: test-core test-notifications
 
-run-all: run-configs
+test-all: test-configs test-scenarios test
 
-all: test-all run-all
+test-core:
+	uv run python -m unittest discover -s test
 
-clean:
-	rm -rf downloads download-test
+test-scenarios:
+	uv run python -m unittest test.test_github_plugin test.test_wget_crawler_plugin
+
+test-notifications:
+	uv run python -m unittest test.test_notifications
+
+test-notifications-live:
+	RUN_LIVE_NOTIFICATIONS=1 uv run python -m unittest test.test_notifications_live
+
+test-configs:
+	uv run python -m src.config_check test/configs/config.github.yaml
+	uv run python -m test.curl_test test/configs/config.curl.yaml
+	uv run python -m test.shell_test test/configs/config.shell.yaml
+	uv run python -m test.git_test test/configs/config.git.yaml

@@ -6,6 +6,13 @@ from typing import Any, Dict
 import atexit
 
 from .core import PluginRegistry, StateStore, job_key_for_config, run_job
+from .notifications import (
+    AppriseSender,
+    AppriseNotificationPlugin,
+    NotificationQueue,
+    merge_notifications,
+    normalize_notifications,
+)
 from .plugins import register_plugins
 
 
@@ -75,6 +82,16 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Ignore an existing lockfile and run anyway",
     )
+    parser.add_argument(
+        "--lock",
+        action="store_true",
+        help="Create a manual lockfile and exit without running jobs",
+    )
+    parser.add_argument(
+        "--unlock",
+        action="store_true",
+        help="Remove a manual lockfile and exit without running jobs",
+    )
     args = parser.parse_args(argv)
 
     error_log_path = "errors.log"
@@ -85,6 +102,7 @@ def main(argv: list[str] | None = None) -> int:
 
     print(f"Loading config: {args.config}", file=sys.stderr)
     config = load_config(args.config)
+    global_notifications = normalize_notifications(config.get("notifications"))
     downloads_dir = config.get("downloads_dir", "downloads")
     if args.downloads_dir:
         downloads_dir = args.downloads_dir
@@ -92,6 +110,39 @@ def main(argv: list[str] | None = None) -> int:
         config["allow_multiple_prunes"] = True
     state_dir = config.get("state_dir", ".state")
     lock_path = os.path.join(state_dir, "wyrmcache.lock")
+    if args.lock and args.unlock:
+        print(_colorize("Cannot use --lock and --unlock together", "red"), file=sys.stderr)
+        return 2
+    if args.lock:
+        os.makedirs(state_dir, exist_ok=True)
+        if os.path.exists(lock_path):
+            existing = _read_lockfile(lock_path)
+            if existing == "manual":
+                print(f"Manual lockfile already exists: {lock_path}", file=sys.stderr)
+                return 0
+            print(_colorize(f"Lockfile already exists: {lock_path}", "red"), file=sys.stderr)
+            return 2
+        with open(lock_path, "w", encoding="utf-8") as handle:
+            handle.write("manual")
+        print(f"Created manual lockfile: {lock_path}", file=sys.stderr)
+        return 0
+    if args.unlock:
+        if not os.path.exists(lock_path):
+            print(_colorize(f"Lockfile not found: {lock_path}", "red"), file=sys.stderr)
+            return 2
+        existing = _read_lockfile(lock_path)
+        if existing != "manual":
+            print(
+                _colorize(
+                    f"Refusing to unlock non-manual lockfile: {lock_path}",
+                    "red",
+                ),
+                file=sys.stderr,
+            )
+            return 2
+        os.remove(lock_path)
+        print(f"Removed manual lockfile: {lock_path}", file=sys.stderr)
+        return 0
     if not args.ignore_lockfile:
         try:
             os.makedirs(state_dir, exist_ok=True)
@@ -99,6 +150,12 @@ def main(argv: list[str] | None = None) -> int:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(str(os.getpid()))
         except FileExistsError:
+            existing = _read_lockfile(lock_path)
+            if existing == "manual":
+                message = f"Manual lockfile present: {lock_path} (skipping run)"
+                print(_colorize(message, "yellow"), file=sys.stderr)
+                print(message)
+                return 0
             message = f"Lockfile exists: {lock_path} (use --ignore-lockfile to override)"
             print(_colorize(message, "red"), file=sys.stderr)
             print(message)
@@ -117,6 +174,8 @@ def main(argv: list[str] | None = None) -> int:
     errors = 0
     total_changed = 0
     total_skipped = 0
+    notification_queue = NotificationQueue()
+    notification_plugin = AppriseNotificationPlugin(AppriseSender())
     jobs = config.get("jobs", [])
     print(f"Jobs: {len(jobs)}", file=sys.stderr)
     name_width = max(
@@ -138,7 +197,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(header)
     for job in jobs:
-        name = job.get("name", job.get("plugin", "job"))
+        job_config = dict(job)
+        job_config["notifications"] = merge_notifications(
+            global_notifications, job.get("notifications")
+        )
+        name = job_config.get("name", job_config.get("plugin", "job"))
         plugin_name = job.get("plugin")
         if not plugin_name:
             print(_colorize(f"Job missing plugin: {name}", "red"), file=sys.stderr)
@@ -146,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
         try:
             plugin = registry.get(plugin_name)
-            result = run_job(plugin, job, state, downloads_dir)
+            result = run_job(plugin, job_config, state, downloads_dir)
             message = result.message
             if result.updated:
                 message = _colorize(message, "green")
@@ -162,6 +225,7 @@ def main(argv: list[str] | None = None) -> int:
             total_changed += result.changed
             total_skipped += result.skipped
             state.save()
+            notification_queue.enqueue(job_config, result=result, error=None)
         except Exception as exc:
             error_text = _colorize(str(exc), "red")
             print(
@@ -173,7 +237,7 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             if job.get("frequency") or job.get("frequency_on_failure"):
-                job_key = job_key_for_config(job)
+                job_key = job_key_for_config(job_config)
                 plugin_state = state.get_plugin_state(plugin_name)
                 plugin_state.setdefault("last_status", {})[job_key] = "error"
                 plugin_state.setdefault("last_run", {})[job_key] = time.time()
@@ -181,6 +245,7 @@ def main(argv: list[str] | None = None) -> int:
                 handle.write(
                     f"job={name} plugin={plugin_name} status=error error={exc}\n"
                 )
+            notification_queue.enqueue(job_config, result=None, error=exc)
             errors += 1
 
     summary_parts = [
@@ -192,6 +257,10 @@ def main(argv: list[str] | None = None) -> int:
     summary = " ".join(summary_parts)
     print(summary)
 
+    try:
+        notification_plugin.send(notification_queue)
+    except Exception as exc:
+        print(_colorize(f"Notification error: {exc}", "red"), file=sys.stderr)
     return 1 if errors else 0
 
 
@@ -200,6 +269,16 @@ def _release_lock(path: str) -> None:
         os.remove(path)
     except FileNotFoundError:
         return
+
+
+def _read_lockfile(path: str) -> str:
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return handle.read().strip()
+    except OSError:
+        return ""
+
+
 
 
 def _colorize(text: str, color: str) -> str:

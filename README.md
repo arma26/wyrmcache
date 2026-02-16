@@ -26,12 +26,32 @@ uv run python -m src --config config.yaml --downloads-dir download-test
 # Allow multiple prunes in one run (use with care)
 uv run python -m src --config config.yaml --allow-multiple-prunes
 
+# Manually lock or unlock scheduled runs
+uv run python -m src --config config.yaml --lock
+uv run python -m src --config config.yaml --unlock
+
 # Ignore lockfile and force a run
 uv run python -m src --config config.yaml --ignore-lockfile
 
 # Validate configs
 uv run python -m src.config_check test/configs/config.github.yaml
 ```
+
+## User stories and intent
+
+Wyrmcache exists to build offline, self-contained backups so an internet outage does not block
+installing programs, loading their data, or continuing work with what is already collected.
+
+Scenarios (each should stay backed by tests to prevent regressions and feature creep):
+
+- Keep a few versions of a favorite program while preserving previous releases for rollback.
+- Scrape and version a program's documentation site for offline reference.
+- Keep an encryption/decryption tool updated alongside encrypted documents, including per-OS builds.
+- Enable a full 3-2-1 backup strategy (multiple copies, different media, offsite).
+- Run post-download shell commands to encrypt or decrypt artifacts for processing.
+- Maintain a grab-and-go storage device with encrypted docs, identity keys, and offline media.
+- Replicate data across multiple devices to withstand device failure.
+- Notify per job when downloads succeed or fail so offline workflows stay visible.
 
 ## Config inheritance
 
@@ -54,7 +74,8 @@ Each job can define optional scripts:
 ## Version retention
 
 Jobs default to `keep_versions: 3` unless overridden. Set `keep_versions` to a
-different value per job to keep more or fewer versions.
+different value per job to keep more or fewer versions. Use `protected_versions`
+to pin specific epoch versions so they are never pruned.
 
 ## File handling and protections
 
@@ -102,3 +123,4 @@ Jobs write to `downloads/<job name>/` by default unless you set `dest`, `dest_di
 ## TODO
 
 - Add XML and sitemap plugins to crawl and download resources recursively.
+- Add job depdenencies for later parallelization and downstream jobs for ETL

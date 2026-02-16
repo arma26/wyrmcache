@@ -9,6 +9,20 @@ state_dir: .state
 # Base directory for downloads (default: "downloads")
 downloads_dir: downloads
 
+# Global notifications (optional)
+notifications:
+  # enable notifications (default: true)
+  enabled: true
+  # apprise URLs for push destinations
+  urls:
+    - pover://user@token
+  # max characters per message (default: 1800)
+  max_chars: 1800
+  # max lines per message (default: 25)
+  max_lines: 25
+  # seconds to sleep between notification chunks (default: 0)
+  rate_limit_seconds: 0
+
 # Allow pruning multiple versions in a single run (default: false)
 allow_multiple_prunes: false
 
@@ -22,6 +36,8 @@ job_defaults:
   allow_multiple_prunes: false
   # disable versioned output (default: false)
   disable_versioning: false
+  # protect specific epoch versions from pruning (default: [])
+  protected_versions: []
 ```
 
 ## Job settings
@@ -36,6 +52,8 @@ jobs:
     allow_multiple_prunes: false # optional, overrides default
     # disable versioned output (default: false)
     disable_versioning: false
+    # protect specific epoch versions from pruning (default: [])
+    protected_versions: []
     # control whether epoch directories are used (default: true unless disabled)
     use_epoch_dirs: true
     # override the output directory for this job
@@ -46,6 +64,14 @@ jobs:
     frequency: hour
     # override frequency if the previous run failed
     frequency_on_failure: minute
+    # job-specific notifications (optional; overrides global notifications)
+    notifications:
+      enabled: true
+      urls:
+        - pover://user@token
+      max_chars: 1800
+      max_lines: 25
+      rate_limit_seconds: 0
 
     # Optional hooks (shell scripts/commands)
     pre_command: "echo preparing job"

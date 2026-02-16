@@ -8,3 +8,4 @@ notes
 .py*
 __py*
 *.log
+.env.local

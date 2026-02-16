@@ -203,6 +203,191 @@ class TestGitHubReleasePlugin(LoggedTestCase):
             version_dirs = sorted(name for name in os.listdir(base_dir) if name.isdigit())
             self.assertEqual(version_dirs, ["1000"])
 
+    def test_scenario_keep_versions_prunes_old_assets(self):
+        """Scenario: keep a few program versions and prune the oldest."""
+        plugin = GitHubReleasePlugin()
+        job = {
+            "plugin": "github_release",
+            "repo": "owner/repo",
+            "asset_regex": "\\.zip$",
+            "dest_dir": "releases/owner-repo",
+            "keep_versions": 2,
+        }
+
+        release_payloads = [
+            {
+                "id": 10,
+                "assets": [
+                    {
+                        "name": "tool.zip",
+                        "updated_at": "2024-01-01T00:00:00Z",
+                        "browser_download_url": "https://example.com/tool.zip",
+                    }
+                ],
+            },
+            {
+                "id": 11,
+                "assets": [
+                    {
+                        "name": "tool.zip",
+                        "updated_at": "2024-01-02T00:00:00Z",
+                        "browser_download_url": "https://example.com/tool.zip",
+                    }
+                ],
+            },
+            {
+                "id": 12,
+                "assets": [
+                    {
+                        "name": "tool.zip",
+                        "updated_at": "2024-01-03T00:00:00Z",
+                        "browser_download_url": "https://example.com/tool.zip",
+                    }
+                ],
+            },
+        ]
+        asset_payloads = [b"content-1", b"content-2", b"content-3"]
+        calls = {"release": 0, "asset": 0}
+
+        def fake_urlopen(request, timeout=30):
+            url = request.full_url
+            if url.endswith("/releases"):
+                payload = release_payloads[calls["release"]]
+                calls["release"] += 1
+                body = json.dumps([payload]).encode("utf-8")
+                return FakeResponse(body, headers={"ETag": '"etag"'})
+            payload = asset_payloads[calls["asset"]]
+            calls["asset"] += 1
+            return FakeResponse(payload)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen), mock.patch(
+                "time.time", side_effect=[1000, 1000, 2000, 2000, 3000, 3000]
+            ):
+                first = run_job(plugin, job, state, downloads)
+                second = run_job(plugin, job, state, downloads)
+                third = run_job(plugin, job, state, downloads)
+
+            self.assertTrue(first.updated)
+            self.assertTrue(second.updated)
+            self.assertTrue(third.updated)
+            base_dir = os.path.join(downloads, "github_release", "releases/owner-repo")
+            version_dirs = sorted(name for name in os.listdir(base_dir) if name.isdigit())
+            self.assertEqual(version_dirs, ["2000", "3000"])
+            trash_dir = os.path.join(base_dir, ".to-be-deleted", "1000")
+            self.assertTrue(os.path.isdir(trash_dir))
+
+    def test_scenario_multi_platform_program_assets(self):
+        """Scenario: keep a program updated with multi-OS assets."""
+        plugin = GitHubReleasePlugin()
+        job = {
+            "plugin": "github_release",
+            "repo": "owner/tool",
+            "asset_regex": "\\.(zip|tar\\.gz)$",
+            "dest_dir": "vault/tools/tool",
+            "keep_versions": 10,
+        }
+
+        release_payloads = [
+            {
+                "id": 10,
+                "assets": [
+                    {
+                        "name": "tool-linux.tar.gz",
+                        "updated_at": "2024-01-01T00:00:00Z",
+                        "browser_download_url": "https://example.com/linux.tgz",
+                    },
+                    {
+                        "name": "tool-macos.zip",
+                        "updated_at": "2024-01-01T00:00:00Z",
+                        "browser_download_url": "https://example.com/macos.zip",
+                    },
+                    {
+                        "name": "tool-windows.zip",
+                        "updated_at": "2024-01-01T00:00:00Z",
+                        "browser_download_url": "https://example.com/windows.zip",
+                    },
+                ],
+            },
+            {
+                "id": 11,
+                "assets": [
+                    {
+                        "name": "tool-linux.tar.gz",
+                        "updated_at": "2024-01-02T00:00:00Z",
+                        "browser_download_url": "https://example.com/linux.tgz",
+                    },
+                    {
+                        "name": "tool-macos.zip",
+                        "updated_at": "2024-01-02T00:00:00Z",
+                        "browser_download_url": "https://example.com/macos.zip",
+                    },
+                    {
+                        "name": "tool-windows.zip",
+                        "updated_at": "2024-01-02T00:00:00Z",
+                        "browser_download_url": "https://example.com/windows.zip",
+                    },
+                ],
+            },
+        ]
+        asset_payloads = [
+            b"linux-v1",
+            b"macos-v1",
+            b"windows-v1",
+            b"linux-v2",
+            b"macos-v2",
+            b"windows-v2",
+        ]
+        calls = {"release": 0, "asset": 0}
+
+        def fake_urlopen(request, timeout=30):
+            url = request.full_url
+            if url.endswith("/releases"):
+                payload = release_payloads[calls["release"]]
+                calls["release"] += 1
+                body = json.dumps([payload]).encode("utf-8")
+                return FakeResponse(body, headers={"ETag": '"etag"'})
+            payload = asset_payloads[calls["asset"]]
+            calls["asset"] += 1
+            return FakeResponse(payload)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                first = run_job(plugin, job, state, downloads)
+                second = run_job(plugin, job, state, downloads)
+
+            self.assertTrue(first.updated)
+            self.assertTrue(second.updated)
+            base_dir = os.path.join(downloads, "github_release", "vault/tools/tool")
+            version_dirs = sorted(
+                name for name in os.listdir(base_dir) if name.isdigit()
+            )
+            self.assertGreaterEqual(len(version_dirs), 2)
+            version_dirs_desc = sorted(version_dirs, reverse=True)
+            expected_v2 = {
+                "tool-linux.tar.gz": b"linux-v2",
+                "tool-macos.zip": b"macos-v2",
+                "tool-windows.zip": b"windows-v2",
+            }
+            for name, payload in expected_v2.items():
+                dest_path = None
+                for epoch in version_dirs_desc:
+                    candidate = os.path.join(base_dir, epoch, name)
+                    if os.path.exists(candidate):
+                        dest_path = candidate
+                        break
+                self.assertIsNotNone(dest_path)
+                with open(dest_path, "rb") as handle:
+                    self.assertEqual(handle.read(), payload)
+
 
 if __name__ == "__main__":
     unittest.main()

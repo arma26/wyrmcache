@@ -32,6 +32,7 @@
 - No testing framework or coverage requirements are defined yet.
 - If you introduce tests, keep them in `tests/` (or the language-standard location) and follow a clear naming pattern such as `*_test` or `*.spec.*`.
 - Update this section with the exact test command and any fixtures setup steps.
+- Tests should accomplish the goals specified in the scenarios to keep the program aligned with its intent.
 
 ## Commit & Pull Request Guidelines
 

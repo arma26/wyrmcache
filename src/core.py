@@ -187,23 +187,22 @@ def prune_versions(
     filename: str,
     keep_versions: int,
     allow_multiple: bool = False,
+    protected_versions: Optional[List[int]] = None,
 ) -> None:
     if keep_versions <= 0:
         return
     version_dirs = sorted(_list_epoch_dirs(parent))
-    if len(version_dirs) <= keep_versions:
+    protected = set(protected_versions or [])
+    prunable = [epoch for epoch in version_dirs if epoch not in protected]
+    if len(prunable) <= keep_versions:
         return
-    excess = len(version_dirs) - keep_versions
+    excess = len(prunable) - keep_versions
     if excess > 1 and not allow_multiple:
         raise RuntimeError(
             f"refusing to prune {excess} versions under {parent}; check keep_versions"
         )
-    if len(version_dirs) - excess < keep_versions:
-        raise RuntimeError(
-            f"refusing to prune below keep_versions={keep_versions} under {parent}"
-        )
     trash_root = os.path.join(parent, ".to-be-deleted")
-    for epoch in version_dirs[:-keep_versions]:
+    for epoch in prunable[:excess]:
         version_dir = os.path.join(parent, str(epoch))
         if os.path.isdir(version_dir):
             ensure_dir(trash_root)
@@ -220,6 +219,7 @@ def finalize_download(
     base_version_root: Optional[str],
     base_relative_path: Optional[str],
     allow_multiple_prunes: bool = False,
+    protected_versions: Optional[List[int]] = None,
 ) -> Tuple[bool, Optional[str]]:
     final_path = dest_path
     if keep_versions:
@@ -245,6 +245,7 @@ def finalize_download(
             os.path.basename(dest_path),
             keep_versions,
             allow_multiple=allow_multiple_prunes,
+            protected_versions=protected_versions,
         )
     return True, final_path
 
@@ -307,9 +308,29 @@ def latest_versioned_file(base_root: str, relpath: str) -> Optional[str]:
     return None
 
 
+def _normalize_protected_versions(values: Any) -> List[int]:
+    if values is None:
+        return []
+    if isinstance(values, (str, int)):
+        values = [values]
+    if not isinstance(values, list):
+        raise ValueError("protected_versions must be a list of epoch values")
+    normalized: List[int] = []
+    for value in values:
+        if isinstance(value, int):
+            normalized.append(value)
+            continue
+        if isinstance(value, str) and value.isdigit():
+            normalized.append(int(value))
+            continue
+        raise ValueError("protected_versions must contain epoch integers")
+    return normalized
+
+
 def resolve_job_config(job: Dict[str, Any], downloads_dir: str) -> Dict[str, Any]:
     """Return a normalized job config with defaults and output paths applied."""
     job_config = dict(job)
+    protected_versions = _normalize_protected_versions(job_config.get("protected_versions"))
     keep_versions = job_config.get("keep_versions", 3)
     if keep_versions is not None:
         try:
@@ -319,6 +340,7 @@ def resolve_job_config(job: Dict[str, Any], downloads_dir: str) -> Dict[str, Any
         if keep_versions <= 0:
             keep_versions = None
     job_config["keep_versions"] = keep_versions
+    job_config["protected_versions"] = protected_versions
     if job_config.get("disable_versioning"):
         job_config["keep_versions"] = None
         job_config["use_epoch_dirs"] = False
@@ -439,6 +461,7 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
             base_root,
             relpath,
             allow_multiple_prunes=job_config.get("allow_multiple_prunes", False),
+            protected_versions=job_config.get("protected_versions"),
         )
         if updated_flag:
             updated += 1
@@ -460,6 +483,7 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
                     os.path.basename(abs_dest_path),
                     prune_keep,
                     allow_multiple=job_config.get("allow_multiple_prunes", False),
+                    protected_versions=job_config.get("protected_versions"),
                 )
         else:
             skipped += 1

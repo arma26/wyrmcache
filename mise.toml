@@ -1,2 +1,5 @@
 [tools]
 codex = "latest"
+
+[env]
+  _.file = ".env.local"
