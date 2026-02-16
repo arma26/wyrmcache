@@ -8,9 +8,9 @@ from collections import ChainMap
 
 from .core import PluginRegistry, StateStore, job_key_for_config, run_job
 from .notifications import (
-    AppriseSender,
     AppriseNotificationPlugin,
     NotificationQueue,
+    build_notification_sender,
     merge_notifications,
     normalize_notifications,
 )
@@ -246,8 +246,11 @@ def main(argv: list[str] | None = None) -> int:
     errors = 0
     total_changed = 0
     total_skipped = 0
+    log_root = os.path.join(state_dir, "logs")
     notification_queue = NotificationQueue()
-    notification_plugin = AppriseNotificationPlugin(AppriseSender())
+    notification_plugin = AppriseNotificationPlugin(
+        build_notification_sender(global_notifications)
+    )
     jobs = config.get("jobs", [])
     print(f"Jobs: {len(jobs)}", file=sys.stderr)
     name_width = max(
@@ -274,7 +277,10 @@ def main(argv: list[str] | None = None) -> int:
             global_notifications, job.get("notifications")
         )
         job_config["temp_root"] = temp_root
-        name = job_config.get("name", job_config.get("plugin", "job"))
+        job_name = job_config.get("name", job_config.get("plugin", "job"))
+        job_config["stdout_log_path"] = os.path.join(log_root, f"{job_name}.stdout.log")
+        job_config["stderr_log_path"] = os.path.join(log_root, f"{job_name}.stderr.log")
+        name = job_name
         plugin_name = job.get("plugin")
         if not plugin_name:
             print(_colorize(f"Job missing plugin: {name}", "red"), file=sys.stderr)

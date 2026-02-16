@@ -419,7 +419,12 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
             message=f"skipped by frequency ({job_frequency})",
             skipped=1,
         )
-    _run_command(job_config.get("pre_command"), "pre_command")
+    _run_command(
+        job_config.get("pre_command"),
+        "pre_command",
+        job_config.get("stdout_log_path"),
+        job_config.get("stderr_log_path"),
+    )
     try:
         listing = plugin.list_resources(job_config, local_state)
     except Exception as exc:
@@ -465,6 +470,8 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
             base_root,
             relpath,
             temp_path,
+            job_config.get("stdout_log_path"),
+            job_config.get("stderr_log_path"),
         ):
             os.remove(temp_path)
             skipped += 1
@@ -510,7 +517,12 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
     plugin_state["versions"] = versions
     _update_job_run_status(plugin_state, job_config, job_frequency, "ok")
 
-    _run_command(job_config.get("post_command"), "post_command")
+    _run_command(
+        job_config.get("post_command"),
+        "post_command",
+        job_config.get("stdout_log_path"),
+        job_config.get("stderr_log_path"),
+    )
     _cleanup_temp_root(
         job_config.get("temp_root"),
         job_config.get("name", job_config.get("plugin", "job")),
@@ -561,6 +573,24 @@ def resolve_resource_path(job_config: Dict[str, Any], relative_path: str) -> str
     return os.path.abspath(os.path.join(output_dir, relative_path))
 
 
+def _append_log(path: Optional[str], data: Any) -> None:
+    if not path or data is None:
+        return
+    if data == "":
+        return
+    directory = os.path.dirname(path)
+    if directory:
+        ensure_dir(directory)
+    if isinstance(data, bytes):
+        text = data.decode("utf-8", errors="replace")
+    else:
+        text = str(data)
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(text)
+        if not text.endswith("\n"):
+            handle.write("\n")
+
+
 def _cleanup_temp_root(temp_root: Optional[str], job_name: str) -> None:
     if not temp_root or not job_name:
         return
@@ -585,13 +615,20 @@ def _cleanup_temp_root(temp_root: Optional[str], job_name: str) -> None:
         current = os.path.dirname(current)
 
 
-def _run_command(command: Optional[str], label: str) -> None:
+def _run_command(
+    command: Optional[str],
+    label: str,
+    stdout_log_path: Optional[str] = None,
+    stderr_log_path: Optional[str] = None,
+) -> None:
     """Run a shell command and raise if it fails."""
     if not command:
         return
     result = subprocess.run(
         command, shell=True, capture_output=True, text=True, check=False
     )
+    _append_log(stdout_log_path, result.stdout)
+    _append_log(stderr_log_path, result.stderr)
     if result.returncode != 0:
         stderr = result.stderr.strip() or result.stdout.strip()
         raise RuntimeError(f"{label} failed: {stderr or 'command failed'}")
@@ -604,6 +641,8 @@ def _version_override_says_same(
     base_root: Optional[str],
     relpath: Optional[str],
     temp_path: str,
+    stdout_log_path: Optional[str] = None,
+    stderr_log_path: Optional[str] = None,
 ) -> bool:
     """Return True when the override command treats local/remote as the same."""
     if not command:
@@ -621,7 +660,11 @@ def _version_override_says_same(
         env["LOCAL_VERSION"] = local_version
     if remote_version is not None:
         env["REMOTE_VERSION"] = remote_version
-    result = subprocess.run(command, shell=True, env=env, check=False)
+    result = subprocess.run(
+        command, shell=True, env=env, capture_output=True, text=True, check=False
+    )
+    _append_log(stdout_log_path, result.stdout)
+    _append_log(stderr_log_path, result.stderr)
     if result.returncode == 0:
         return True
     if result.returncode == 1:

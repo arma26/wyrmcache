@@ -222,6 +222,31 @@ class TestStateStore(LoggedTestCase):
                 run_job(plugin, job, state, os.path.join(tmp, "downloads"))
             self.assertFalse(os.path.exists(job_temp_root))
 
+    def test_run_job_writes_stdout_stderr_logs(self):
+        """Writes stdout and stderr logs for job commands."""
+        class StaticPlugin(Plugin):
+            name = "static"
+
+            def list_resources(self, job, local_state):
+                return ResourceListing(resources=[])
+
+        plugin = StaticPlugin()
+        job = {
+            "plugin": "static",
+            "pre_command": "sh -c 'echo out; echo err 1>&2'",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            stdout_log = os.path.join(tmp, "stdout.log")
+            stderr_log = os.path.join(tmp, "stderr.log")
+            job["stdout_log_path"] = stdout_log
+            job["stderr_log_path"] = stderr_log
+            state = StateStore(os.path.join(tmp, "state.json"))
+            run_job(plugin, job, state, os.path.join(tmp, "downloads"))
+            with open(stdout_log, "r", encoding="utf-8") as handle:
+                self.assertIn("out", handle.read())
+            with open(stderr_log, "r", encoding="utf-8") as handle:
+                self.assertIn("err", handle.read())
+
     def test_run_job_runs_pre_post_commands(self):
         """Runs pre and post commands for a job."""
         class StaticPlugin(Plugin):

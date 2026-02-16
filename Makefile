@@ -1,5 +1,5 @@
 .PHONY: all clean run run-all run-configs run-wget
-.PHONY: test test-all test-scenarios test-notifications test-notifications-live test-configs
+.PHONY: test test-all test-scenarios test-notifications test-notifications-live test-configs test-config-fail
 
 all: test-all run-all
 
@@ -41,3 +41,6 @@ test-configs:
 	uv run python -m test.curl_test test/configs/config.curl.yaml
 	uv run python -m test.shell_test test/configs/config.shell.yaml
 	uv run python -m test.git_test test/configs/config.git.yaml
+
+test-config-fail:
+	uv run python -m src --config test/configs/config.fail.yaml

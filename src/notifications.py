@@ -1,5 +1,5 @@
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Sequence
 
 import apprise
 
@@ -35,6 +35,12 @@ def normalize_notifications(value: Any) -> Optional[Dict[str, Any]]:
         normalized["max_lines"] = int(value["max_lines"])
     if "rate_limit_seconds" in value:
         normalized["rate_limit_seconds"] = float(value["rate_limit_seconds"])
+    if "notify_on" in value:
+        normalized["notify_on"] = _normalize_notify_on(value["notify_on"])
+    if "handlers" in value:
+        normalized["handlers"] = _normalize_handlers(value["handlers"])
+    if "file_path" in value:
+        normalized["file_path"] = str(value["file_path"])
     return normalized
 
 
@@ -67,6 +73,9 @@ def merge_notifications(
     merged.setdefault("max_chars", 1800)
     merged.setdefault("max_lines", 25)
     merged.setdefault("rate_limit_seconds", 0.0)
+    merged.setdefault("notify_on", ["all"])
+    merged.setdefault("handlers", ["apprise"])
+    merged.setdefault("file_path", "notifications.log")
     return merged
 
 
@@ -141,22 +150,44 @@ def build_notification_chunks(
 
 
 class AppriseSender:
-    def send(
-        self,
-        urls: List[str],
-        title: str,
-        chunks: List[str],
-        rate_limit_seconds: float,
-    ) -> None:
-        if not urls or not chunks:
+    def send(self, urls: List[str], title: str, body: str) -> None:
+        if not urls:
             return
         apobj = apprise.Apprise()
         for url in urls:
             apobj.add(url)
-        for index, chunk in enumerate(chunks):
-            apobj.notify(title=title, body=chunk)
-            if rate_limit_seconds > 0 and index < len(chunks) - 1:
-                time.sleep(rate_limit_seconds)
+        apobj.notify(title=title, body=body)
+
+
+class StdoutSender:
+    def send(self, urls: List[str], title: str, body: str) -> None:
+        print(title)
+        print(body)
+
+
+class FileSender:
+    def __init__(self, path: str) -> None:
+        self._path = path
+
+    def send(self, urls: List[str], title: str, body: str) -> None:
+        with open(self._path, "a", encoding="utf-8") as handle:
+            handle.write(title + "\n")
+            handle.write(body + "\n")
+            handle.write("-----\n")
+
+
+class MultiSender:
+    def __init__(self, senders: Sequence[Any]) -> None:
+        self._senders = list(senders)
+
+    def send(self, urls: List[str], title: str, body: str) -> None:
+        for sender in self._senders:
+            sender.send(urls, title, body)
+
+
+class NullSender:
+    def send(self, urls: List[str], title: str, body: str) -> None:
+        return
 
 
 class NotificationQueue:
@@ -171,6 +202,9 @@ class NotificationQueue:
     ) -> None:
         notifications = job_config.get("notifications") or {}
         if not notifications.get("enabled", True):
+            return
+        notify_on = notifications.get("notify_on", ["all"])
+        if not _should_notify(notify_on, result, error):
             return
         urls = notifications.get("urls") or []
         if not urls:
@@ -208,9 +242,78 @@ class AppriseNotificationPlugin:
                 if len(entries) > 1
                 else "Wyrmcache: job"
             )
-            self._sender.send(
-                urls=list(config.get("urls") or []),
-                title=title,
-                chunks=chunks,
-                rate_limit_seconds=float(config.get("rate_limit_seconds", 0.0)),
-            )
+            urls = list(config.get("urls") or [])
+            rate_limit = float(config.get("rate_limit_seconds", 0.0))
+            for index, chunk in enumerate(chunks):
+                self._sender.send(urls=urls, title=title, body=chunk)
+                if rate_limit > 0 and index < len(chunks) - 1:
+                    time.sleep(rate_limit)
+
+
+def _normalize_notify_on(value: Any) -> List[str]:
+    if value is None:
+        return ["all"]
+    if isinstance(value, str):
+        values = [value]
+    elif isinstance(value, list):
+        values = value
+    else:
+        raise ValueError("notifications notify_on must be a string or list")
+    normalized = []
+    for item in values:
+        entry = str(item).strip().lower()
+        if entry in ("all", "success", "error"):
+            normalized.append(entry)
+        else:
+            raise ValueError("notifications notify_on must be all, success, or error")
+    return normalized or ["all"]
+
+
+def _should_notify(
+    notify_on: List[str],
+    result: Any,
+    error: Optional[Exception],
+) -> bool:
+    if "all" in notify_on:
+        return True
+    if error is not None:
+        return "error" in notify_on
+    return "success" in notify_on
+
+
+def _normalize_handlers(value: Any) -> List[str]:
+    if value is None:
+        return ["apprise"]
+    if isinstance(value, str):
+        values = [value]
+    elif isinstance(value, list):
+        values = value
+    else:
+        raise ValueError("notifications handlers must be a string or list")
+    normalized = []
+    for item in values:
+        entry = str(item).strip().lower()
+        if entry in ("apprise", "stdout", "file"):
+            normalized.append(entry)
+        else:
+            raise ValueError("notifications handlers must be apprise, stdout, or file")
+    return normalized or ["apprise"]
+
+
+def build_notification_sender(config: Optional[Dict[str, Any]]) -> Any:
+    if not config:
+        return NullSender()
+    handlers = config.get("handlers") or ["apprise"]
+    senders: List[Any] = []
+    for handler in handlers:
+        if handler == "apprise":
+            senders.append(AppriseSender())
+        elif handler == "stdout":
+            senders.append(StdoutSender())
+        elif handler == "file":
+            senders.append(FileSender(config.get("file_path", "notifications.log")))
+    if not senders:
+        return NullSender()
+    if len(senders) == 1:
+        return senders[0]
+    return MultiSender(senders)

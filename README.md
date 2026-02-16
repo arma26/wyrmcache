@@ -84,6 +84,17 @@ to pin specific epoch versions so they are never pruned.
 Downloads are written under `workspace_root` from `wyrmcache.config.yaml` using:
 `workspace_root/<job name>/<epoch>/`.
 
+## Notifications
+
+Notifications are configured only in `wyrmcache.config.yaml`. Jobs can opt out with
+`notifications: false` or opt in when global notifications are disabled with
+`notifications: true`.
+
+## Variable interpolation
+
+Both `config.yaml` and `wyrmcache.config.yaml` support `${VAR}` or `${VAR:-default}`.
+Missing variables without defaults raise an error.
+
 ## File handling and protections
 
 - Downloads are written to a temporary file and atomically moved into place once

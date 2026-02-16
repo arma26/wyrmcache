@@ -17,6 +17,8 @@ class TestShellPlugin(LoggedTestCase):
             "plugin": "shell",
             "command": "echo data",
             "dest": "output.txt",
+            "stdout_log_path": "stdout.log",
+            "stderr_log_path": "stderr.log",
         }
 
         def _run(cmd, shell, capture_output, **kwargs):
@@ -43,6 +45,8 @@ class TestShellPlugin(LoggedTestCase):
             "command": "echo data",
             "version_command": "echo version",
             "dest": "output.txt",
+            "stdout_log_path": "stdout.log",
+            "stderr_log_path": "stderr.log",
         }
 
         def _run(cmd, shell, capture_output, **kwargs):
@@ -69,6 +73,8 @@ class TestShellPlugin(LoggedTestCase):
             "command": "date -u +%S",
             "version_command": "date -u +%S",
             "dest": "output.txt",
+            "stdout_log_path": "stdout.log",
+            "stderr_log_path": "stderr.log",
         }
 
         version_values = [b"01", b"02"]

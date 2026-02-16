@@ -1,8 +1,13 @@
+import os
+import tempfile
 import unittest
+from unittest import mock
 
 from src.notifications import (
     AppriseNotificationPlugin,
+    FileSender,
     NotificationQueue,
+    StdoutSender,
     build_notification_chunks,
     chunk_notification_lines,
     format_job_notification_lines,
@@ -13,13 +18,12 @@ class RecordingSender:
     def __init__(self):
         self.calls = []
 
-    def send(self, urls, title, chunks, rate_limit_seconds):
+    def send(self, urls, title, body):
         self.calls.append(
             {
                 "urls": urls,
                 "title": title,
-                "chunks": chunks,
-                "rate_limit_seconds": rate_limit_seconds,
+                "body": body,
             }
         )
 
@@ -57,6 +61,7 @@ class TestNotificationHandler(unittest.TestCase):
             "name": "job-one",
             "notifications": {
                 "enabled": True,
+                "notify_on": ["success"],
                 "urls": ["pover://user@token"],
                 "max_chars": 50,
                 "max_lines": 10,
@@ -71,9 +76,45 @@ class TestNotificationHandler(unittest.TestCase):
         queue.enqueue(job_config, result=result, error=None)
         plugin = AppriseNotificationPlugin(sender)
         plugin.send(queue)
-        self.assertEqual(len(sender.calls), 1)
+        self.assertGreaterEqual(len(sender.calls), 1)
         self.assertEqual(sender.calls[0]["urls"], ["pover://user@token"])
-        self.assertIn("job: job-one", sender.calls[0]["chunks"][0])
+        self.assertIn("job: job-one", sender.calls[0]["body"])
+
+    def test_notify_on_error_only(self):
+        sender = RecordingSender()
+        queue = NotificationQueue()
+        job_config = {
+            "name": "job-one",
+            "notifications": {
+                "enabled": True,
+                "notify_on": ["error"],
+                "urls": ["pover://user@token"],
+            },
+        }
+        queue.enqueue(job_config, result=None, error=RuntimeError("fail"))
+        plugin = AppriseNotificationPlugin(sender)
+        plugin.send(queue)
+        self.assertEqual(len(sender.calls), 1)
+
+
+class TestNotificationOutputs(unittest.TestCase):
+    def test_stdout_sender(self):
+        sender = StdoutSender()
+        with mock.patch("builtins.print") as mock_print:
+            sender.send(urls=[], title="Title", body="Body")
+        mock_print.assert_any_call("Title")
+        mock_print.assert_any_call("Body")
+
+    def test_file_sender(self):
+        sender = None
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = os.path.join(tmp, "notify.log")
+            sender = FileSender(log_path)
+            sender.send(urls=[], title="Title", body="Body")
+            with open(log_path, "r", encoding="utf-8") as handle:
+                content = handle.read()
+        self.assertIn("Title", content)
+        self.assertIn("Body", content)
 
 
 if __name__ == "__main__":

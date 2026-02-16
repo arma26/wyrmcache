@@ -4,7 +4,7 @@ import tempfile
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
-from ..core import Plugin, RemoteResource, ResourceListing
+from ..core import Plugin, RemoteResource, ResourceListing, _append_log
 
 
 class CurlPlugin(Plugin):
@@ -35,7 +35,11 @@ class CurlPlugin(Plugin):
             relative_path=dest,
             remote_version=remote_version,
             local_version=local_version,
-            meta={"url": url},
+            meta={
+                "url": url,
+                "stdout_log_path": job.get("stdout_log_path"),
+                "stderr_log_path": job.get("stderr_log_path"),
+            },
         )
         return ResourceListing(resources=[resource])
 
@@ -43,6 +47,8 @@ class CurlPlugin(Plugin):
         url = resource.meta["url"]
         cmd = ["curl", "-sS", "-L", "-o", temp_path, url]
         result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        _append_log(resource.meta.get("stdout_log_path"), result.stdout)
+        _append_log(resource.meta.get("stderr_log_path"), result.stderr)
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "curl failed")
 

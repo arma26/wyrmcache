@@ -1,0 +1,6 @@
+jobs:
+  - name: fail-shell
+    plugin: shell
+    command: "exit 1"
+    dest: fail.txt
+    notifications: true

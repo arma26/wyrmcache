@@ -1,12 +1,15 @@
 # Config Reference
 
+## Variable interpolation
+
+Both `config.yaml` and `wyrmcache.config.yaml` support `${VAR}` or `${VAR:-default}`.
+Missing variables without defaults raise an error.
+
 ## Global config (wyrmcache.config.yaml)
 
 This file is required and lives in the project root.
 
 ```yaml
-# Config values support environment interpolation like ${VAR} or ${VAR:-default}.
-# Missing variables without defaults raise an error.
 # Root directory for finalized downloads (required)
 workspace_root: downloads
 
@@ -17,9 +20,16 @@ temp_root: .state/tmp
 notifications:
   # enable notifications (default: true)
   enabled: true
+  # notify on: all, success, error (default: all)
+  notify_on: all
+  # handlers: apprise, stdout, file (default: apprise)
+  handlers:
+    - apprise
   # apprise URLs for push destinations
   urls:
     - pover://user@token
+  # file handler output path (default: notifications.log)
+  file_path: notifications.log
   # max characters per message (default: 1800)
   max_chars: 1800
   # max lines per message (default: 25)

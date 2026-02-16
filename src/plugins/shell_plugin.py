@@ -2,7 +2,7 @@ import hashlib
 import subprocess
 from typing import Any, Dict, Optional
 
-from ..core import Plugin, RemoteResource, ResourceListing
+from ..core import Plugin, RemoteResource, ResourceListing, _append_log
 
 
 class ShellPlugin(Plugin):
@@ -33,13 +33,19 @@ class ShellPlugin(Plugin):
             relative_path=dest,
             remote_version=remote_version,
             local_version=local_version,
-            meta={"command": command},
+            meta={
+                "command": command,
+                "stdout_log_path": job.get("stdout_log_path"),
+                "stderr_log_path": job.get("stderr_log_path"),
+            },
         )
         return ResourceListing(resources=[resource])
 
     def fetch(self, resource: RemoteResource, temp_path: str) -> None:
         command = resource.meta["command"]
         result = subprocess.run(command, shell=True, capture_output=True, check=False)
+        _append_log(resource.meta.get("stdout_log_path"), result.stdout)
+        _append_log(resource.meta.get("stderr_log_path"), result.stderr)
         if result.returncode != 0:
             stderr = result.stderr.decode("utf-8", errors="replace").strip()
             raise RuntimeError(stderr or "shell command failed")

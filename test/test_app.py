@@ -273,15 +273,15 @@ class TestNotifications(LoggedTestCase):
             ), mock.patch(
                 "src.app.run_job",
                 return_value=PluginResult(updated=True, message="done", changed=1, skipped=0),
-            ), mock.patch("src.app.AppriseSender") as sender_cls, mock.patch(
+            ), mock.patch("src.app.build_notification_sender") as sender_factory, mock.patch(
                 "sys.stderr"
             ), mock.patch("sys.stdout"):
                 exit_code = app_main(["--config", config_path])
 
             self.assertEqual(exit_code, 0)
-            sender_instance = sender_cls.return_value
+            sender_instance = sender_factory.return_value
             sender_instance.send.assert_called_once()
-            body = sender_instance.send.call_args.kwargs["chunks"][0]
+            body = sender_instance.send.call_args.kwargs["body"]
             self.assertIn("job: sample", body)
             self.assertIn("status: ok", body)
 
@@ -313,13 +313,13 @@ class TestNotifications(LoggedTestCase):
             ), mock.patch(
                 "src.app.run_job",
                 return_value=PluginResult(updated=True, message="done", changed=1, skipped=0),
-            ), mock.patch("src.app.AppriseSender") as sender_cls, mock.patch(
+            ), mock.patch("src.app.build_notification_sender") as sender_factory, mock.patch(
                 "sys.stderr"
             ), mock.patch("sys.stdout"):
                 exit_code = app_main(["--config", config_path])
 
             self.assertEqual(exit_code, 0)
-            sender_cls.return_value.send.assert_not_called()
+            sender_factory.return_value.send.assert_not_called()
 
     def test_notifications_job_override_disables_when_global_enabled(self):
         """Skips notifications for a single job when global is enabled."""
@@ -349,13 +349,13 @@ class TestNotifications(LoggedTestCase):
             ), mock.patch(
                 "src.app.run_job",
                 return_value=PluginResult(updated=True, message="done", changed=1, skipped=0),
-            ), mock.patch("src.app.AppriseSender") as sender_cls, mock.patch(
+            ), mock.patch("src.app.build_notification_sender") as sender_factory, mock.patch(
                 "sys.stderr"
             ), mock.patch("sys.stdout"):
                 exit_code = app_main(["--config", config_path])
 
             self.assertEqual(exit_code, 0)
-            sender_cls.return_value.send.assert_not_called()
+            sender_factory.return_value.send.assert_not_called()
 
     def test_notifications_job_override_enables_when_global_disabled(self):
         """Sends notifications only for jobs that override global disable."""
@@ -395,15 +395,15 @@ class TestNotifications(LoggedTestCase):
                 "src.app.register_plugins", side_effect=_register
             ), mock.patch(
                 "src.app.run_job", side_effect=results
-            ), mock.patch("src.app.AppriseSender") as sender_cls, mock.patch(
+            ), mock.patch("src.app.build_notification_sender") as sender_factory, mock.patch(
                 "sys.stderr"
             ), mock.patch("sys.stdout"):
                 exit_code = app_main(["--config", config_path])
 
             self.assertEqual(exit_code, 0)
-            sender_instance = sender_cls.return_value
+            sender_instance = sender_factory.return_value
             sender_instance.send.assert_called_once()
-            body = sender_instance.send.call_args.kwargs["chunks"][0]
+            body = sender_instance.send.call_args.kwargs["body"]
             self.assertIn("job: enabled-job", body)
             self.assertNotIn("job: disabled-job", body)
 
@@ -445,13 +445,13 @@ class TestNotifications(LoggedTestCase):
                 "src.app.register_plugins", side_effect=_register
             ), mock.patch(
                 "src.app.run_job", side_effect=results
-            ), mock.patch("src.app.AppriseSender") as sender_cls, mock.patch(
+            ), mock.patch("src.app.build_notification_sender") as sender_factory, mock.patch(
                 "sys.stderr"
             ), mock.patch("sys.stdout"):
                 exit_code = app_main(["--config", config_path])
 
             self.assertEqual(exit_code, 0)
-            sender_instance = sender_cls.return_value
+            sender_instance = sender_factory.return_value
             self.assertGreaterEqual(sender_instance.send.call_count, 1)
 
 

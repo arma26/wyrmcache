@@ -4,7 +4,7 @@ import shutil
 import subprocess
 from typing import Any, Dict
 
-from ..core import Plugin, RemoteResource, ResourceListing
+from ..core import Plugin, RemoteResource, ResourceListing, _append_log
 
 
 class GitPlugin(Plugin):
@@ -36,7 +36,12 @@ class GitPlugin(Plugin):
             relative_path=os.path.join(dest, ".mirror-status"),
             remote_version=remote_version,
             local_version=local_version,
-            meta={"url": url, "ls_remote": ls_remote},
+            meta={
+                "url": url,
+                "ls_remote": ls_remote,
+                "stdout_log_path": job.get("stdout_log_path"),
+                "stderr_log_path": job.get("stderr_log_path"),
+            },
         )
         return ResourceListing(resources=[resource])
 
@@ -61,6 +66,8 @@ class GitPlugin(Plugin):
                 text=True,
                 check=False,
             )
+        _append_log(resource.meta.get("stdout_log_path"), result.stdout)
+        _append_log(resource.meta.get("stderr_log_path"), result.stderr)
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "git mirror failed")
 

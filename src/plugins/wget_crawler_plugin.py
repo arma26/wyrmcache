@@ -4,7 +4,7 @@ import shlex
 import subprocess
 from typing import Any, Dict, List
 
-from ..core import Plugin, RemoteResource, ResourceListing, ensure_dir
+from ..core import Plugin, RemoteResource, ResourceListing, ensure_dir, _append_log
 
 
 class WgetCrawlerPlugin(Plugin):
@@ -46,7 +46,12 @@ class WgetCrawlerPlugin(Plugin):
             relative_path=dest,
             remote_version=remote_version,
             local_version=local_version,
-            meta={"url": url, "job": job},
+            meta={
+                "url": url,
+                "job": job,
+                "stdout_log_path": job.get("stdout_log_path"),
+                "stderr_log_path": job.get("stderr_log_path"),
+            },
         )
         return ResourceListing(resources=[resource])
 
@@ -58,6 +63,7 @@ class WgetCrawlerPlugin(Plugin):
             )
         _ensure_output_dirs(job, resource.relative_path)
         output = _run_spider(resource.meta["url"], job)
+        _append_log(resource.meta.get("stdout_log_path"), output)
         with open(temp_path, "wb") as handle:
             handle.write(output)
 
