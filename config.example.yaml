@@ -1,12 +1,4 @@
 state_dir: .state
-downloads_dir: downloads
-notifications:
-  enabled: true
-  urls:
-    - pover://user@token
-  max_chars: 1800
-  max_lines: 25
-  rate_limit_seconds: 0
 job_defaults:
   plugin: curl
 jobs:

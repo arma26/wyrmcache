@@ -4,6 +4,7 @@ import sys
 import time
 from typing import Any, Dict
 import atexit
+from collections import ChainMap
 
 from .core import PluginRegistry, StateStore, job_key_for_config, run_job
 from .notifications import (
@@ -26,7 +27,20 @@ def load_config(path: str) -> Dict[str, Any]:
         data = yaml.safe_load(handle) or {}
     if not isinstance(data, dict):
         raise ValueError("Config must be a mapping at the top level")
-    return normalize_config(data)
+    return normalize_config(_interpolate_config(data))
+
+
+def load_global_config(path: str) -> Dict[str, Any]:
+    try:
+        import yaml
+    except ImportError as exc:  # pragma: no cover - runtime dependency guard
+        raise RuntimeError("PyYAML is required. Install with: pip install pyyaml") from exc
+
+    with open(path, "r", encoding="utf-8") as handle:
+        data = yaml.safe_load(handle) or {}
+    if not isinstance(data, dict):
+        raise ValueError("Global config must be a mapping at the top level")
+    return _interpolate_config(data)
 
 
 def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
@@ -49,19 +63,51 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
         if not isinstance(job, dict):
             raise ValueError("Each job must be a mapping")
         job_copy = dict(job)
-        merged = dict(job_defaults)
+        extra: Dict[str, Any] = {}
         if allow_multiple_prunes and "allow_multiple_prunes" not in job_copy:
-            merged["allow_multiple_prunes"] = True
+            extra["allow_multiple_prunes"] = True
+        previous_filtered = {}
         if previous_job:
-            for key, value in previous_job.items():
-                if key not in merged:
-                    merged[key] = value
-        for key, value in job_copy.items():
-            merged[key] = value
+            previous_filtered = {
+                key: value
+                for key, value in previous_job.items()
+                if key != "notifications"
+            }
+        merged = dict(ChainMap(job_copy, extra, job_defaults, previous_filtered))
         normalized_jobs.append(merged)
         previous_job = merged
 
     return {**config, "jobs": normalized_jobs, "job_defaults": job_defaults}
+
+
+def _interpolate_config(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _interpolate_config(val) for key, val in value.items()}
+    if isinstance(value, list):
+        return [_interpolate_config(item) for item in value]
+    if isinstance(value, str):
+        return _interpolate_string(value)
+    return value
+
+
+def _interpolate_string(value: str) -> str:
+    import re
+
+    pattern = re.compile(r"\$\{([^}]+)\}")
+
+    def replace(match: re.Match[str]) -> str:
+        token = match.group(1)
+        default = None
+        if ":-" in token:
+            token, default = token.split(":-", 1)
+        env_value = os.getenv(token)
+        if env_value is None:
+            if default is not None:
+                return default
+            raise ValueError(f"Missing environment variable: {token}")
+        return env_value
+
+    return pattern.sub(replace, value)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -96,14 +142,40 @@ def main(argv: list[str] | None = None) -> int:
 
     error_log_path = "errors.log"
 
+    global_config_path = os.path.join(os.getcwd(), "wyrmcache.config.yaml")
+    if not os.path.exists(global_config_path):
+        print(
+            _colorize(
+                f"Global config not found: {global_config_path}",
+                "red",
+            ),
+            file=sys.stderr,
+        )
+        return 2
+
     if not os.path.exists(args.config):
         print(_colorize(f"Config not found: {args.config}", "red"), file=sys.stderr)
         return 2
 
     print(f"Loading config: {args.config}", file=sys.stderr)
+    global_config = load_global_config(global_config_path)
     config = load_config(args.config)
-    global_notifications = normalize_notifications(config.get("notifications"))
-    downloads_dir = config.get("downloads_dir", "downloads")
+    workspace_root = global_config.get("workspace_root")
+    if not workspace_root:
+        print(
+            _colorize("Global config missing workspace_root", "red"),
+            file=sys.stderr,
+        )
+        return 2
+    temp_root = global_config.get("temp_root")
+    if not temp_root:
+        print(
+            _colorize("Global config missing temp_root", "red"),
+            file=sys.stderr,
+        )
+        return 2
+    global_notifications = normalize_notifications(global_config.get("notifications"))
+    downloads_dir = workspace_root
     if args.downloads_dir:
         downloads_dir = args.downloads_dir
     if args.allow_multiple_prunes:
@@ -201,6 +273,7 @@ def main(argv: list[str] | None = None) -> int:
         job_config["notifications"] = merge_notifications(
             global_notifications, job.get("notifications")
         )
+        job_config["temp_root"] = temp_root
         name = job_config.get("name", job_config.get("plugin", "job"))
         plugin_name = job.get("plugin")
         if not plugin_name:

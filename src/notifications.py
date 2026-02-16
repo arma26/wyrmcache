@@ -51,26 +51,17 @@ def merge_notifications(
             "max_lines": 25,
             "rate_limit_seconds": 0.0,
         }
+    if job_config is True:
+        job_config = {"enabled": True}
     if not isinstance(job_config, dict):
-        raise ValueError("job notifications must be a mapping when provided")
+        raise ValueError("job notifications must be a mapping or boolean when provided")
     merged = dict(global_config or {})
+    allowed_keys = {"enabled"}
+    extra_keys = set(job_config.keys()) - allowed_keys
+    if extra_keys:
+        raise ValueError("job notifications may only override 'enabled'")
     if "enabled" in job_config:
         merged["enabled"] = bool(job_config["enabled"])
-    if "urls" in job_config:
-        urls = job_config["urls"]
-        if urls is None:
-            urls = []
-        elif isinstance(urls, str):
-            urls = [urls]
-        elif not isinstance(urls, list):
-            raise ValueError("notifications urls must be a list")
-        merged["urls"] = urls
-    if "max_chars" in job_config:
-        merged["max_chars"] = int(job_config["max_chars"])
-    if "max_lines" in job_config:
-        merged["max_lines"] = int(job_config["max_lines"])
-    if "rate_limit_seconds" in job_config:
-        merged["rate_limit_seconds"] = float(job_config["rate_limit_seconds"])
     merged.setdefault("enabled", True)
     merged.setdefault("urls", [])
     merged.setdefault("max_chars", 1800)

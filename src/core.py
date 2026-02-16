@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import time
 import base64
+import errno
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, List, Tuple
 
@@ -106,13 +107,26 @@ def atomic_replace(temp_path: str, final_path: str) -> None:
         os.remove(temp_path)
         raise FileExistsError(f"Destination exists: {final_path}") from exc
     except OSError as exc:
+        if exc.errno == errno.EXDEV:
+            try:
+                shutil.copy2(temp_path, final_path)
+            except OSError as copy_exc:
+                os.remove(temp_path)
+                raise RuntimeError(
+                    f"Failed to move {temp_path} to {final_path}: {copy_exc}"
+                ) from copy_exc
+            os.remove(temp_path)
+            return
         os.remove(temp_path)
         raise RuntimeError(f"Failed to move {temp_path} to {final_path}: {exc}") from exc
     os.remove(temp_path)
 
 
-def download_to_temp(path: str) -> str:
-    directory = os.path.dirname(path)
+def download_to_temp(path: str, temp_root: Optional[str], job_name: str) -> str:
+    if temp_root:
+        directory = os.path.join(temp_root, job_name)
+    else:
+        directory = os.path.dirname(path)
     ensure_dir(directory)
     handle, temp_path = tempfile.mkstemp(prefix=".download-", dir=directory)
     os.close(handle)
@@ -436,7 +450,9 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
             continue
 
         ensure_dir(os.path.dirname(abs_dest_path))
-        temp_path = download_to_temp(abs_dest_path)
+        temp_root = job_config.get("temp_root")
+        job_name = job_config.get("name", job_config.get("plugin", "job"))
+        temp_path = download_to_temp(abs_dest_path, temp_root, job_name)
         try:
             plugin.fetch(resource, temp_path)
         except Exception as exc:
@@ -495,6 +511,10 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
     _update_job_run_status(plugin_state, job_config, job_frequency, "ok")
 
     _run_command(job_config.get("post_command"), "post_command")
+    _cleanup_temp_root(
+        job_config.get("temp_root"),
+        job_config.get("name", job_config.get("plugin", "job")),
+    )
     if updated:
         if skipped:
             return PluginResult(
@@ -539,6 +559,30 @@ def resolve_resource_path(job_config: Dict[str, Any], relative_path: str) -> str
     if not output_dir:
         raise ValueError("Job output_dir is required for relative paths")
     return os.path.abspath(os.path.join(output_dir, relative_path))
+
+
+def _cleanup_temp_root(temp_root: Optional[str], job_name: str) -> None:
+    if not temp_root or not job_name:
+        return
+    root = os.path.abspath(temp_root)
+    job_root = os.path.abspath(os.path.join(temp_root, job_name))
+    if os.path.commonpath([root, job_root]) != root:
+        return
+    if not os.path.exists(job_root):
+        return
+    try:
+        os.rmdir(job_root)
+    except OSError:
+        shutil.rmtree(job_root, ignore_errors=True)
+    current = os.path.dirname(job_root)
+    while current.startswith(root):
+        try:
+            os.rmdir(current)
+        except OSError:
+            return
+        if current == root:
+            return
+        current = os.path.dirname(current)
 
 
 def _run_command(command: Optional[str], label: str) -> None:

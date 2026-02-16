@@ -6,6 +6,8 @@ A download archiver with plugin support and version retention.
 
 - Install dependencies: `uv sync`
 - Copy `config.example.yaml` to `config.yaml` and edit the jobs.
+- Update `wyrmcache.config.yaml` in the project root with workspace/temp roots and notifications.
+- Config values can interpolate env vars like `${VAR}` or `${VAR:-default}`.
 - Run: `uv run python -m src --config config.yaml`
 
 ## Example commands
@@ -26,7 +28,7 @@ uv run python -m src --config config.yaml --downloads-dir download-test
 # Allow multiple prunes in one run (use with care)
 uv run python -m src --config config.yaml --allow-multiple-prunes
 
-# Manually lock or unlock scheduled runs
+# Manually lock or unlock, to toggle work if being used in a cron
 uv run python -m src --config config.yaml --lock
 uv run python -m src --config config.yaml --unlock
 
@@ -76,6 +78,11 @@ Each job can define optional scripts:
 Jobs default to `keep_versions: 3` unless overridden. Set `keep_versions` to a
 different value per job to keep more or fewer versions. Use `protected_versions`
 to pin specific epoch versions so they are never pruned.
+
+## Workspace layout
+
+Downloads are written under `workspace_root` from `wyrmcache.config.yaml` using:
+`workspace_root/<job name>/<epoch>/`.
 
 ## File handling and protections
 

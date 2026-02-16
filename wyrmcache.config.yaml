@@ -1,0 +1,9 @@
+workspace_root: downloads
+temp_root: .state/tmp
+notifications:
+  enabled: true
+  urls:
+    - pover://user@token
+  max_chars: 1800
+  max_lines: 25
+  rate_limit_seconds: 0

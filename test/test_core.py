@@ -40,7 +40,7 @@ class TestStateStore(LoggedTestCase):
         """Downloads to temp and replaces destination atomically."""
         with tempfile.TemporaryDirectory() as tmp:
             dest = os.path.join(tmp, "file.txt")
-            temp_path = download_to_temp(dest)
+            temp_path = download_to_temp(dest, None, "job")
             with open(temp_path, "w", encoding="utf-8") as handle:
                 handle.write("data")
 
@@ -154,6 +154,73 @@ class TestStateStore(LoggedTestCase):
             manifest_mode = stat.S_IMODE(os.stat(os.path.join(dest_dir, manifests[0])).st_mode)
             self.assertEqual(file_mode & stat.S_IWUSR, 0)
             self.assertEqual(manifest_mode & stat.S_IWUSR, 0)
+
+    def test_run_job_cleans_temp_root_on_success(self):
+        """Removes the job temp dir after a successful run."""
+        class StaticPlugin(Plugin):
+            name = "static"
+
+            def list_resources(self, job, local_state):
+                return ResourceListing(
+                    resources=[
+                        RemoteResource(
+                            key="res",
+                            relative_path="file.txt",
+                            remote_version="v2",
+                            local_version=None,
+                        )
+                    ]
+                )
+
+            def fetch(self, resource, temp_path):
+                with open(temp_path, "w", encoding="utf-8") as handle:
+                    handle.write("data")
+
+        plugin = StaticPlugin()
+        job = {"plugin": "static", "temp_root": None}
+        with tempfile.TemporaryDirectory() as tmp:
+            temp_root = os.path.join(tmp, "tmp")
+            job["temp_root"] = temp_root
+            state = StateStore(os.path.join(tmp, "state.json"))
+            with mock.patch("time.time", return_value=1234):
+                run_job(plugin, job, state, os.path.join(tmp, "downloads"))
+            job_temp_root = os.path.join(temp_root, "static")
+            self.assertFalse(os.path.exists(job_temp_root))
+
+    def test_run_job_cleans_non_empty_temp_root(self):
+        """Removes non-empty temp dirs after a successful run."""
+        class StaticPlugin(Plugin):
+            name = "static"
+
+            def list_resources(self, job, local_state):
+                return ResourceListing(
+                    resources=[
+                        RemoteResource(
+                            key="res",
+                            relative_path="file.txt",
+                            remote_version="v2",
+                            local_version=None,
+                        )
+                    ]
+                )
+
+            def fetch(self, resource, temp_path):
+                with open(temp_path, "w", encoding="utf-8") as handle:
+                    handle.write("data")
+
+        plugin = StaticPlugin()
+        job = {"plugin": "static", "temp_root": None}
+        with tempfile.TemporaryDirectory() as tmp:
+            temp_root = os.path.join(tmp, "tmp")
+            job["temp_root"] = temp_root
+            state = StateStore(os.path.join(tmp, "state.json"))
+            job_temp_root = os.path.join(temp_root, "static")
+            os.makedirs(job_temp_root, exist_ok=True)
+            with open(os.path.join(job_temp_root, "leftover.txt"), "w", encoding="utf-8") as handle:
+                handle.write("leftover")
+            with mock.patch("time.time", return_value=1234):
+                run_job(plugin, job, state, os.path.join(tmp, "downloads"))
+            self.assertFalse(os.path.exists(job_temp_root))
 
     def test_run_job_runs_pre_post_commands(self):
         """Runs pre and post commands for a job."""

@@ -1,13 +1,17 @@
 # Config Reference
 
-## Global settings
+## Global config (wyrmcache.config.yaml)
+
+This file is required and lives in the project root.
 
 ```yaml
-# Path to the state directory (default: ".state")
-state_dir: .state
+# Config values support environment interpolation like ${VAR} or ${VAR:-default}.
+# Missing variables without defaults raise an error.
+# Root directory for finalized downloads (required)
+workspace_root: downloads
 
-# Base directory for downloads (default: "downloads")
-downloads_dir: downloads
+# Root directory for temporary downloads before moving to workspace_root (required)
+temp_root: .state/tmp
 
 # Global notifications (optional)
 notifications:
@@ -22,6 +26,13 @@ notifications:
   max_lines: 25
   # seconds to sleep between notification chunks (default: 0)
   rate_limit_seconds: 0
+```
+
+## Global settings
+
+```yaml
+# Path to the state directory (default: ".state")
+state_dir: .state
 
 # Allow pruning multiple versions in a single run (default: false)
 allow_multiple_prunes: false
@@ -64,14 +75,8 @@ jobs:
     frequency: hour
     # override frequency if the previous run failed
     frequency_on_failure: minute
-    # job-specific notifications (optional; overrides global notifications)
-    notifications:
-      enabled: true
-      urls:
-        - pover://user@token
-      max_chars: 1800
-      max_lines: 25
-      rate_limit_seconds: 0
+    # job-specific notifications (optional; overrides global enable/disable)
+    notifications: false
 
     # Optional hooks (shell scripts/commands)
     pre_command: "echo preparing job"
