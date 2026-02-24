@@ -9,3 +9,4 @@ notes
 __py*
 *.log
 .env.local
+wyrmcache.config.yaml
