@@ -4,7 +4,7 @@ This document defines the minimum steps to cut a public release safely.
 
 ## Preconditions
 
-- Working tree is clean in `jj status`.
+- Working tree is clean in `git status --short`.
 - CI (`.github/workflows/test-all.yml`) is green on `main`.
 - `CHANGELOG.md` includes release notes for the target version.
 - Version in `pyproject.toml` matches the intended release tag.
@@ -14,9 +14,9 @@ This document defines the minimum steps to cut a public release safely.
 1. Run local verification:
    ```bash
    make test-all
-   make release-check
+   make release-check-clean
    ```
-2. Build distribution artifacts (already performed by `make release-check`; rerun if needed):
+2. Build distribution artifacts for publish (this recreates `dist/` after cleanup):
    ```bash
    uv run --with build python -m build --sdist --wheel
    ```
@@ -39,3 +39,7 @@ This document defines the minimum steps to cut a public release safely.
 
 - Bump `pyproject.toml` to next development version.
 - Add a new `## [Unreleased]` section at the top of `CHANGELOG.md`.
+- Remove release artifacts from the working tree:
+  ```bash
+  make release-clean
+  ```
