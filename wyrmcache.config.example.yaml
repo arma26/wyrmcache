@@ -1,0 +1,7 @@
+workspace_root: downloads
+temp_root: .state/tmp
+notifications:
+  enabled: false
+  notify_on: all
+  handlers:
+    - stdout

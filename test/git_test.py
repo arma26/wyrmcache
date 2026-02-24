@@ -29,6 +29,14 @@ def _write_temp_config(config: Dict[str, Any], state_dir: str) -> str:
     return handle.name
 
 
+def _write_temp_global_config(workspace_root: str) -> str:
+    handle = tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False)
+    with handle:
+        handle.write(f"workspace_root: {workspace_root}\n")
+        handle.write(f"temp_root: {os.path.join(workspace_root, '.tmp')}\n")
+    return handle.name
+
+
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Run git config and verify mirror creation."
@@ -57,10 +65,25 @@ def main(argv: List[str] | None = None) -> int:
     downloads_dir = tempfile.mkdtemp(prefix="git-test-", dir=base_downloads_dir)
     temp_state_dir = os.path.join(downloads_dir, ".state")
     temp_config_path = _write_temp_config(config, temp_state_dir)
+    global_config_path = _write_temp_global_config(downloads_dir)
     dest_path = os.path.join(downloads_dir, job.get("name", "git"), dest)
     marker_path = os.path.join(dest_path, ".mirror-status")
 
-    exit_code = app_main(["--config", temp_config_path, "--downloads-dir", downloads_dir])
+    try:
+        exit_code = app_main(
+            [
+                "--config",
+                temp_config_path,
+                "--downloads-dir",
+                downloads_dir,
+                "--global-config",
+                global_config_path,
+            ]
+        )
+    finally:
+        if os.path.exists(global_config_path):
+            os.remove(global_config_path)
+
     if exit_code != 0:
         print(f"App returned non-zero exit: {exit_code}", file=sys.stderr)
         return exit_code

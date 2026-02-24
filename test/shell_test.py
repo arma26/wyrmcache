@@ -1,6 +1,7 @@
 import argparse
 import os
 import sys
+import tempfile
 from typing import Any, Dict, List
 
 from src.app import load_config, main as app_main
@@ -16,6 +17,14 @@ def _find_download(root: str, suffix: str) -> str:
         if target in filenames:
             return os.path.join(dirpath, target)
     return direct
+
+
+def _write_temp_global_config(workspace_root: str) -> str:
+    handle = tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False)
+    with handle:
+        handle.write(f"workspace_root: {workspace_root}\n")
+        handle.write(f"temp_root: {os.path.join(workspace_root, '.tmp')}\n")
+    return handle.name
 
 
 def main(argv: List[str] | None = None) -> int:
@@ -38,7 +47,22 @@ def main(argv: List[str] | None = None) -> int:
         return 1
 
     downloads_dir = "download-test"
-    exit_code = app_main(["--config", args.config, "--downloads-dir", downloads_dir])
+    global_config_path = _write_temp_global_config(downloads_dir)
+    try:
+        exit_code = app_main(
+            [
+                "--config",
+                args.config,
+                "--downloads-dir",
+                downloads_dir,
+                "--global-config",
+                global_config_path,
+            ]
+        )
+    finally:
+        if os.path.exists(global_config_path):
+            os.remove(global_config_path)
+
     if exit_code != 0:
         print(f"App returned non-zero exit: {exit_code}", file=sys.stderr)
         return exit_code

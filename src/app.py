@@ -114,6 +114,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Wyrmcache with plugins")
     parser.add_argument("--config", default="config.yaml", help="Path to config YAML")
     parser.add_argument(
+        "--global-config",
+        default="wyrmcache.config.yaml",
+        help="Path to global config YAML (defaults to project root filename)",
+    )
+    parser.add_argument(
         "--downloads-dir",
         default=None,
         help="Override downloads directory from config",
@@ -142,7 +147,9 @@ def main(argv: list[str] | None = None) -> int:
 
     error_log_path = "errors.log"
 
-    global_config_path = os.path.join(os.getcwd(), "wyrmcache.config.yaml")
+    global_config_path = args.global_config
+    if not os.path.isabs(global_config_path):
+        global_config_path = os.path.join(os.getcwd(), global_config_path)
     if not os.path.exists(global_config_path):
         print(
             _colorize(

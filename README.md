@@ -6,7 +6,7 @@ A download archiver with plugin support and version retention.
 
 - Install dependencies: `uv sync`
 - Copy `config.example.yaml` to `config.yaml` and edit the jobs.
-- Update `wyrmcache.config.yaml` in the project root with workspace/temp roots and notifications.
+- Copy `wyrmcache.config.example.yaml` to `wyrmcache.config.yaml` and update workspace/temp roots and notifications.
 - Config values can interpolate env vars like `${VAR}` or `${VAR:-default}`.
 - Run: `uv run python -m src --config config.yaml`
 
@@ -15,6 +15,9 @@ A download archiver with plugin support and version retention.
 ```bash
 # Run with your main config
 uv run python -m src --config config.yaml
+
+# Run with a non-default global config path
+uv run python -m src --config config.yaml --global-config /path/to/wyrmcache.config.yaml
 
 # Run with the sample configs
 uv run python -m src --config test/configs/config.curl.yaml
@@ -55,6 +58,19 @@ Scenarios (each should stay backed by tests to prevent regressions and feature c
 - Replicate data across multiple devices to withstand device failure.
 - Notify per job when downloads succeed or fail so offline workflows stay visible.
 
+## Internal data model
+
+Wyrmcache treats each run as data moving through a queue-oriented pipeline:
+
+- Jobs are normalized into explicit data records.
+- Plugins produce `ResourceListing` values and `RemoteResource` items.
+- Core orchestration applies mostly pure transforms (config normalization,
+  interpolation, path resolution, retention decisions) before side effects.
+- Side effects (network/filesystem/subprocess) are isolated behind plugin fetch
+  and job execution boundaries.
+
+Testing follows the same model: scenario-based tests exercise queue behavior and
+regression boundaries, while focused unit tests cover pure helpers and guards.
 ## Config inheritance
 
 You can define `job_defaults` to apply fields to all jobs. Each job also inherits
@@ -109,7 +125,7 @@ Missing variables without defaults raise an error.
   unless you pass `--allow-multiple-prunes`.
 - To garbage-collect old pruned files, run:
   `sh scripts/purge_to_be_deleted.sh` (dry run; optionally pass a root dir and age in days).
-  To delete, add `--confirm-delete`.
+  To delete, add `--no-dry-run --confirm-delete`.
 
 ## Full config reference
 
@@ -131,7 +147,7 @@ Jobs write to `downloads/<job name>/` by default unless you set `dest`, `dest_di
 ## Testing
 
 - Run: `uv run python -m unittest discover -s test`
-- Run in parallel: `make test-parallel`
+- Run full release gate: `make test-all && make release-check`
 
 ## Plugins
 

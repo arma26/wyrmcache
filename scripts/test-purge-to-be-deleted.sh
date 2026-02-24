@@ -29,7 +29,12 @@ run_case_basic() {
       ;;
   esac
 
-  sh scripts/purge_to_be_deleted.sh "$root" 30 --confirm-delete
+  if sh scripts/purge_to_be_deleted.sh "$root" 30 --confirm-delete; then
+    echo "confirm-delete without no-dry-run should fail" >&2
+    exit 1
+  fi
+
+  sh scripts/purge_to_be_deleted.sh "$root" 30 --confirm-delete --no-dry-run
 
   if [ -e "$root/job/.to-be-deleted/old/old.txt" ]; then
     echo "old file still exists after confirm-delete" >&2
@@ -67,7 +72,12 @@ run_case_remove_dirs() {
       ;;
   esac
 
-  sh scripts/purge_to_be_deleted.sh "$root" 30 --confirm-delete --remove-dirs
+  if sh scripts/purge_to_be_deleted.sh "$root" 30 --confirm-delete --remove-dirs; then
+    echo "confirm-delete without no-dry-run should fail" >&2
+    exit 1
+  fi
+
+  sh scripts/purge_to_be_deleted.sh "$root" 30 --confirm-delete --no-dry-run --remove-dirs
 
   if [ -e "$root/jobA/.to-be-deleted/old/old.txt" ]; then
     echo "old file A still exists after confirm-delete" >&2
