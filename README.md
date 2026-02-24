@@ -58,6 +58,20 @@ Scenarios (each should stay backed by tests to prevent regressions and feature c
 - Replicate data across multiple devices to withstand device failure.
 - Notify per job when downloads succeed or fail so offline workflows stay visible.
 
+## Internal data model
+
+Wyrmcache treats each run as data moving through a queue-oriented pipeline:
+
+- Jobs are normalized into explicit data records.
+- Plugins produce `ResourceListing` values and `RemoteResource` items.
+- Core orchestration applies mostly pure transforms (config normalization,
+  interpolation, path resolution, retention decisions) before side effects.
+- Side effects (network/filesystem/subprocess) are isolated behind plugin fetch
+  and job execution boundaries.
+
+Testing follows the same model: scenario-based tests exercise queue behavior and
+regression boundaries, while focused unit tests cover pure helpers and guards.
+
 ## Config inheritance
 
 You can define `job_defaults` to apply fields to all jobs. Each job also inherits
