@@ -245,6 +245,33 @@ class TestLockfile(LoggedTestCase):
             self.assertEqual(exit_code, 0)
 
 
+class TestGlobalConfig(LoggedTestCase):
+    def test_global_config_can_be_overridden_by_flag(self):
+        """Allows explicit global config path outside the current working directory."""
+        with tempfile.TemporaryDirectory() as tmp:
+            _write_global_config(tmp)
+            custom_global_path = os.path.join(tmp, "custom.global.yaml")
+            os.rename(
+                os.path.join(tmp, "wyrmcache.config.yaml"),
+                custom_global_path,
+            )
+            config_path = os.path.join(tmp, "config.yaml")
+            with open(config_path, "w", encoding="utf-8") as handle:
+                handle.write("jobs: []\n")
+            with mock.patch("os.getcwd", return_value=os.path.join(tmp, "missing")), mock.patch(
+                "sys.stderr"
+            ), mock.patch("sys.stdout"):
+                exit_code = app_main(
+                    [
+                        "--config",
+                        config_path,
+                        "--global-config",
+                        custom_global_path,
+                    ]
+                )
+            self.assertEqual(exit_code, 0)
+
+
 class TestNotifications(LoggedTestCase):
     def test_notifications_use_global_config(self):
         """Sends aggregated notifications using the global config."""

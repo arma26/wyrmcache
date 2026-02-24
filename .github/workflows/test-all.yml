@@ -27,3 +27,6 @@ jobs:
 
       - name: Run full test target
         run: make test-all
+
+      - name: Run release packaging checks
+        run: make release-check

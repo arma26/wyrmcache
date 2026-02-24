@@ -1,6 +1,7 @@
 import argparse
 import os
 import sys
+import tempfile
 from typing import Any, Dict, List
 from urllib.parse import urlparse
 
@@ -53,6 +54,14 @@ def _find_download(root: str, suffix: str) -> str:
     return direct
 
 
+def _write_temp_global_config(workspace_root: str) -> str:
+    handle = tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False)
+    with handle:
+        handle.write(f"workspace_root: {workspace_root}\n")
+        handle.write(f"temp_root: {os.path.join(workspace_root, '.tmp')}\n")
+    return handle.name
+
+
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Download via curl config and verify file creation."
@@ -72,9 +81,23 @@ def main(argv: List[str] | None = None) -> int:
         print("No curl job found in config.", file=sys.stderr)
         return 1
 
-    exit_code = app_main(["--config", args.config, "--downloads-dir", "download-test"])
-
     downloads_dir = "download-test"
+    global_config_path = _write_temp_global_config(downloads_dir)
+    try:
+        exit_code = app_main(
+            [
+                "--config",
+                args.config,
+                "--downloads-dir",
+                downloads_dir,
+                "--global-config",
+                global_config_path,
+            ]
+        )
+    finally:
+        if os.path.exists(global_config_path):
+            os.remove(global_config_path)
+
     dest_path = _resolve_dest_path(
         {**config, "downloads_dir": downloads_dir}, job
     )

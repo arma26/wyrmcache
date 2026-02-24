@@ -14,14 +14,15 @@ This document defines the minimum steps to cut a public release safely.
 1. Run local verification:
    ```bash
    make test-all
+   make release-check
    ```
-2. Build distribution artifacts:
+2. Build distribution artifacts (already performed by `make release-check`; rerun if needed):
    ```bash
-   uv run python -m build --sdist --wheel
+   uv run --with build python -m build --sdist --wheel
    ```
 3. Validate package metadata and artifacts:
    ```bash
-   uv run python -m twine check dist/*
+   uv run --with twine python -m twine check dist/*
    ```
 4. Create and push a version tag:
    ```bash
@@ -30,7 +31,7 @@ This document defines the minimum steps to cut a public release safely.
    ```
 5. Publish artifacts:
    ```bash
-   uv run python -m twine upload dist/*
+   uv run --with twine python -m twine upload dist/*
    ```
 6. Create a GitHub release for `vX.Y.Z` and paste release notes from `CHANGELOG.md`.
 

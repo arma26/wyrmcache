@@ -7,7 +7,8 @@ Missing variables without defaults raise an error.
 
 ## Global config (wyrmcache.config.yaml)
 
-This file is required and lives in the project root.
+This file is required and lives in the project root by default.
+You can also pass `--global-config PATH` to load it from another location.
 
 ```yaml
 # Root directory for finalized downloads (required)
@@ -151,6 +152,7 @@ jobs:
 ## CLI flags
 
 - `--config PATH`: override config file path (default: `config.yaml`)
+- `--global-config PATH`: override global config path (default: `wyrmcache.config.yaml` in `cwd`)
 - `--downloads-dir DIR`: override `downloads_dir` from the config
 - `--allow-multiple-prunes`: allow pruning more than one version in a single run
 - `--ignore-lockfile`: ignore an existing lockfile and run anyway

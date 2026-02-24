@@ -1,5 +1,5 @@
 .PHONY: all clean run run-all run-configs run-wget
-.PHONY: test test-all test-scenarios test-notifications test-notifications-live test-configs test-config-fail
+.PHONY: test test-all test-scenarios test-notifications test-notifications-live test-configs test-config-fail release-check
 
 all: test-all run-all
 
@@ -44,3 +44,8 @@ test-configs:
 
 test-config-fail:
 	uv run python -m src --config test/configs/config.fail.yaml
+
+release-check:
+	rm -rf dist build *.egg-info src/*.egg-info
+	uv run --with build --with twine python -m build --sdist --wheel
+	uv run --with twine python -m twine check dist/*
