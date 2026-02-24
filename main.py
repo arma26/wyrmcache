@@ -1,5 +1,8 @@
-def main():
-    print("Hello from Wyrmcache!")
+from src.app import main as app_main
+
+
+def main() -> int:
+    return app_main()
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
