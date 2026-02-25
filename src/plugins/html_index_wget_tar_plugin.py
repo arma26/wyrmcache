@@ -178,7 +178,7 @@ def _fetch_index_with_curl(url: str, env: Optional[Dict[str, Any]]) -> str:
         capture_output=True,
         text=True,
         check=False,
-        env=env,
+        env=_subprocess_env(env),
     )
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip() or "curl failed to fetch html index")
@@ -209,7 +209,7 @@ def _wget_directory(
         capture_output=True,
         text=True,
         check=False,
-        env=env,
+        env=_subprocess_env(env),
     )
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip() or "wget failed")
@@ -223,6 +223,17 @@ def _resolve_wget_binary() -> str:
     if os.path.exists(brew_bin):
         return brew_bin
     return "wget"
+
+
+def _subprocess_env(env: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    merged = dict(os.environ)
+    if not env:
+        return merged
+    for key, value in env.items():
+        if value is None:
+            continue
+        merged[str(key)] = str(value)
+    return merged
 
 
 def _collect_files(root: str, artifact_globs: List[str]) -> List[str]:
