@@ -11,50 +11,61 @@ from .notifications import (
     AppriseNotificationPlugin,
     NotificationQueue,
     build_notification_sender,
-    merge_notifications,
-    normalize_notifications,
+    normalize_named_notifications,
 )
 from .plugins import register_plugins
 
 
-REQUIRED_WORKSPACE_KEYS = ("name", "workspace_root", "temp_root", "jobs")
+REQUIRED_GLOBAL_KEYS = ("workspace_root", "state_dir", "temp_dir", "workspaces")
+REQUIRED_WORKSPACE_KEYS = ("name",)
 
 
-def load_workspace_config(path: str) -> Dict[str, Any]:
+def load_config_file(path: str) -> Dict[str, Any]:
     try:
         import yaml
     except ImportError as exc:  # pragma: no cover - runtime dependency guard
         raise RuntimeError("PyYAML is required. Install with: pip install pyyaml") from exc
 
+    if not os.path.exists(path):
+        raise ValueError(f"Config file not found: {path}")
+    if os.path.isdir(path):
+        raise ValueError(f"Config path must be a file: {path}")
+
     with open(path, "r", encoding="utf-8") as handle:
         data = yaml.safe_load(handle) or {}
     if not isinstance(data, dict):
         raise ValueError("Config must be a mapping at the top level")
-    config = _interpolate_config(data)
-    _validate_workspace_config(config, path)
-    return normalize_config(config)
 
+    _validate_global_config(data)
 
-def load_config_dir(path: str) -> List[Dict[str, Any]]:
-    if not os.path.exists(path):
-        raise ValueError(f"Config directory not found: {path}")
-    if not os.path.isdir(path):
-        raise ValueError(f"Config path must be a directory: {path}")
+    global_env = _normalize_env(data.get("env"), os.environ)
+    base_env = _merge_env(os.environ, global_env)
 
-    entries = sorted(
-        entry
-        for entry in os.listdir(path)
-        if entry.endswith(".yaml") or entry.endswith(".yml")
-    )
-    if not entries:
-        raise ValueError(f"Config directory has no .yaml/.yml files: {path}")
+    workspace_root = _interpolate_config(data["workspace_root"], base_env)
+    state_dir = _interpolate_config(data["state_dir"], base_env)
+    temp_dir = _interpolate_config(data["temp_dir"], base_env)
+    notifications = normalize_named_notifications(data.get("notifications"))
 
-    workspaces: List[Dict[str, Any]] = []
-    for entry in entries:
-        workspace_path = os.path.join(path, entry)
-        workspace = load_workspace_config(workspace_path)
-        workspaces.append(workspace)
-    return workspaces
+    workspaces = []
+    for index, workspace in enumerate(data["workspaces"]):
+        workspaces.append(
+            _normalize_workspace_config(
+                workspace,
+                base_env,
+                global_env,
+                notifications,
+                index,
+            )
+        )
+
+    return {
+        "workspace_root": workspace_root,
+        "state_dir": state_dir,
+        "temp_dir": temp_dir,
+        "env": global_env,
+        "notifications": notifications,
+        "workspaces": workspaces,
+    }
 
 
 def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
@@ -94,27 +105,137 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
     return {**config, "jobs": normalized_jobs, "job_defaults": job_defaults}
 
 
-def _validate_workspace_config(config: Dict[str, Any], path: str) -> None:
+def _normalize_workspace_config(
+    workspace: Dict[str, Any],
+    base_env: Dict[str, str],
+    global_env: Dict[str, str],
+    global_notifications: Dict[str, Dict[str, Any]],
+    index: int,
+) -> Dict[str, Any]:
+    if not isinstance(workspace, dict):
+        raise ValueError(f"Workspace {index} must be a mapping")
+    _validate_workspace_config(workspace, index)
+    if "notifications" in workspace:
+        raise ValueError("Workspace notifications are not supported; use global only")
+
+    workspace_env = _normalize_env(workspace.get("env"), base_env)
+    merged_workspace_env = _merge_env(global_env, workspace_env)
+
+    job_defaults = workspace.get("job_defaults", {})
+    if job_defaults is None:
+        job_defaults = {}
+    if not isinstance(job_defaults, dict):
+        raise ValueError("Config job_defaults must be a mapping when provided")
+
+    normalized = normalize_config({
+        **workspace,
+        "env": merged_workspace_env,
+        "job_defaults": job_defaults,
+    })
+
+    workspace_fields: Dict[str, Any] = {}
+    for key, value in normalized.items():
+        if key in {"jobs", "job_defaults", "env"}:
+            continue
+        workspace_fields[key] = _interpolate_config(value, merged_workspace_env)
+
+    normalized_jobs = []
+    for job in normalized.get("jobs", []):
+        if "notifications" in job:
+            raise ValueError("Job notifications are not supported; use global only")
+        job_env = _normalize_env(job.get("env"), merged_workspace_env)
+        merged_env = _merge_env(merged_workspace_env, job_env)
+        job_copy = dict(job)
+        job_copy["env"] = merged_env
+        job_copy = _interpolate_config(job_copy, merged_env)
+        job_copy["notifications"] = _select_notifications(
+            job_copy, global_notifications
+        )
+        normalized_jobs.append(job_copy)
+
+    return {
+        **workspace_fields,
+        "name": normalized["name"],
+        "env": merged_workspace_env,
+        "job_defaults": job_defaults,
+        "jobs": normalized_jobs,
+        "allow_multiple_prunes": normalized.get("allow_multiple_prunes", False),
+    }
+
+
+def _select_notifications(
+    job: Dict[str, Any],
+    global_notifications: Dict[str, Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    if not global_notifications:
+        return []
+    handlers = job.get("notification_handlers")
+    if handlers is None:
+        return list(global_notifications.values())
+    if not isinstance(handlers, list) or not all(isinstance(item, str) for item in handlers):
+        raise ValueError("notification_handlers must be a list of names")
+    selected = []
+    for name in handlers:
+        if name not in global_notifications:
+            raise ValueError(f"Unknown notification handler: {name}")
+        selected.append(global_notifications[name])
+    return selected
+
+
+def _validate_global_config(config: Dict[str, Any]) -> None:
+    missing = [key for key in REQUIRED_GLOBAL_KEYS if key not in config]
+    if missing:
+        raise ValueError(
+            f"Config missing required keys: {', '.join(missing)}"
+        )
+    if not isinstance(config.get("workspaces"), list):
+        raise ValueError("Config workspaces must be a list")
+
+
+def _validate_workspace_config(config: Dict[str, Any], index: int) -> None:
     missing = [key for key in REQUIRED_WORKSPACE_KEYS if key not in config]
     if missing:
         raise ValueError(
-            f"Workspace config {path} missing required keys: {', '.join(missing)}"
+            f"Workspace {index} missing required keys: {', '.join(missing)}"
         )
-    if not isinstance(config.get("jobs"), list):
+    if "jobs" in config and not isinstance(config.get("jobs"), list):
         raise ValueError("Config jobs must be a list when provided")
 
 
-def _interpolate_config(value: Any) -> Any:
+def _normalize_env(value: Any, base_env: Dict[str, str]) -> Dict[str, str]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError("Config env must be a mapping when provided")
+    normalized: Dict[str, str] = {}
+    for key, raw in value.items():
+        if raw is None:
+            normalized[str(key)] = ""
+            continue
+        if isinstance(raw, str):
+            normalized[str(key)] = _interpolate_string(raw, base_env)
+        else:
+            normalized[str(key)] = str(raw)
+    return normalized
+
+
+def _merge_env(base: Dict[str, str], override: Dict[str, str]) -> Dict[str, str]:
+    merged = dict(base)
+    merged.update(override)
+    return merged
+
+
+def _interpolate_config(value: Any, env: Dict[str, str]) -> Any:
     if isinstance(value, dict):
-        return {key: _interpolate_config(val) for key, val in value.items()}
+        return {key: _interpolate_config(val, env) for key, val in value.items()}
     if isinstance(value, list):
-        return [_interpolate_config(item) for item in value]
+        return [_interpolate_config(item, env) for item in value]
     if isinstance(value, str):
-        return _interpolate_string(value)
+        return _interpolate_string(value, env)
     return value
 
 
-def _interpolate_string(value: str) -> str:
+def _interpolate_string(value: str, env: Dict[str, str]) -> str:
     import re
 
     pattern = re.compile(r"\$\{([^}]+)\}")
@@ -124,7 +245,7 @@ def _interpolate_string(value: str) -> str:
         default = None
         if ":-" in token:
             token, default = token.split(":-", 1)
-        env_value = os.getenv(token)
+        env_value = env.get(token)
         if env_value is None:
             if default is not None:
                 return default
@@ -137,12 +258,7 @@ def _interpolate_string(value: str) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Wyrmcache with plugins")
     parser.add_argument(
-        "--config", default="config", help="Path to config directory"
-    )
-    parser.add_argument(
-        "--downloads-dir",
-        default=None,
-        help="Override downloads directory from the config",
+        "--config", default="config.yaml", help="Path to config file"
     )
     parser.add_argument(
         "--allow-multiple-prunes",
@@ -171,41 +287,55 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
-        workspaces = load_config_dir(args.config)
+        config = load_config_file(args.config)
     except ValueError as exc:
         print(_colorize(str(exc), "red"), file=sys.stderr)
         return 2
 
     exit_code = 0
-    for workspace in workspaces:
-        code = _run_workspace(workspace, args)
+    for workspace in config["workspaces"]:
+        code = _run_workspace(workspace, config, args)
         if code > exit_code:
             exit_code = code
     return exit_code
 
 
-def _run_workspace(workspace: Dict[str, Any], args: argparse.Namespace) -> int:
-    error_log_path = "errors.log"
-
+def _run_workspace(
+    workspace: Dict[str, Any],
+    config: Dict[str, Any],
+    args: argparse.Namespace,
+) -> int:
     workspace_name = workspace.get("name", "workspace")
     print(f"Workspace: {workspace_name}", file=sys.stderr)
 
-    workspace_root = workspace.get("workspace_root")
+    workspace_root = config.get("workspace_root")
     if not workspace_root:
-        print(_colorize("Workspace missing workspace_root", "red"), file=sys.stderr)
+        print(_colorize("Config missing workspace_root", "red"), file=sys.stderr)
         return 2
-    temp_root = workspace.get("temp_root")
-    if not temp_root:
-        print(_colorize("Workspace missing temp_root", "red"), file=sys.stderr)
+    state_root = config.get("state_dir")
+    if not state_root:
+        print(_colorize("Config missing state_dir", "red"), file=sys.stderr)
+        return 2
+    temp_root_base = config.get("temp_dir")
+    if not temp_root_base:
+        print(_colorize("Config missing temp_dir", "red"), file=sys.stderr)
         return 2
 
-    global_notifications = normalize_notifications(workspace.get("notifications"))
-    downloads_dir = workspace_root
-    if args.downloads_dir:
-        downloads_dir = args.downloads_dir
+    workspace_base = os.path.join(workspace_root, workspace_name)
+    downloads_dir = os.path.join(workspace_base, "downloads")
+    state_dir = os.path.join(state_root, workspace_name)
+    temp_root = os.path.join(temp_root_base, workspace_name)
+
+    run_epoch = _next_epoch_dir(workspace_base)
+    log_root = os.path.join(workspace_base, run_epoch, "logs")
+    error_log_path = os.path.join(log_root, "errors.log")
+    os.makedirs(log_root, exist_ok=True)
+
     if args.allow_multiple_prunes:
-        workspace["allow_multiple_prunes"] = True
-    state_dir = workspace.get("state_dir", ".state")
+        for job in workspace.get("jobs", []):
+            if "allow_multiple_prunes" not in job:
+                job["allow_multiple_prunes"] = True
+
     lock_path = os.path.join(state_dir, "wyrmcache.lock")
 
     if args.lock:
@@ -259,6 +389,8 @@ def _run_workspace(workspace: Dict[str, Any], args: argparse.Namespace) -> int:
 
     print(f"Downloads dir: {downloads_dir}", file=sys.stderr)
     print(f"State dir: {state_dir}", file=sys.stderr)
+    print(f"Temp dir: {temp_root}", file=sys.stderr)
+    print(f"Logs dir: {log_root}", file=sys.stderr)
 
     state = StateStore(os.path.join(state_dir, "state.json"))
     state.load()
@@ -269,11 +401,8 @@ def _run_workspace(workspace: Dict[str, Any], args: argparse.Namespace) -> int:
     errors = 0
     total_changed = 0
     total_skipped = 0
-    log_root = os.path.join(state_dir, "logs")
     notification_queue = NotificationQueue()
-    notification_plugin = AppriseNotificationPlugin(
-        build_notification_sender(global_notifications)
-    )
+    notification_plugin = AppriseNotificationPlugin(build_notification_sender)
 
     jobs = workspace.get("jobs", [])
     print(f"Jobs: {len(jobs)}", file=sys.stderr)
@@ -297,9 +426,6 @@ def _run_workspace(workspace: Dict[str, Any], args: argparse.Namespace) -> int:
     print(header)
     for job in jobs:
         job_config = dict(job)
-        job_config["notifications"] = merge_notifications(
-            global_notifications, job.get("notifications")
-        )
         job_config["temp_root"] = temp_root
         job_name = job_config.get("name", job_config.get("plugin", "job"))
         job_config["stdout_log_path"] = os.path.join(log_root, f"{job_name}.stdout.log")
@@ -365,6 +491,15 @@ def _run_workspace(workspace: Dict[str, Any], args: argparse.Namespace) -> int:
     except Exception as exc:
         print(_colorize(f"Notification error: {exc}", "red"), file=sys.stderr)
     return 1 if errors else 0
+
+
+def _next_epoch_dir(parent: str) -> str:
+    epoch = int(time.time())
+    while True:
+        candidate = os.path.join(parent, str(epoch))
+        if not os.path.exists(candidate):
+            return str(epoch)
+        epoch += 1
 
 
 def _release_lock(path: str) -> None:

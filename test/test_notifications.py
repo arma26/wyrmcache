@@ -60,6 +60,8 @@ class TestNotificationHandler(unittest.TestCase):
         job_config = {
             "name": "job-one",
             "notifications": {
+                "name": "work_pushover",
+                "handler": "apprise",
                 "enabled": True,
                 "notify_on": ["success"],
                 "urls": ["pover://user@token"],
@@ -74,7 +76,7 @@ class TestNotificationHandler(unittest.TestCase):
             {"updated": True, "changed": 1, "skipped": 0, "message": "ok"},
         )
         queue.enqueue(job_config, result=result, error=None)
-        plugin = AppriseNotificationPlugin(sender)
+        plugin = AppriseNotificationPlugin(lambda config: sender)
         plugin.send(queue)
         self.assertGreaterEqual(len(sender.calls), 1)
         self.assertEqual(sender.calls[0]["urls"], ["pover://user@token"])
@@ -86,13 +88,15 @@ class TestNotificationHandler(unittest.TestCase):
         job_config = {
             "name": "job-one",
             "notifications": {
+                "name": "work_pushover",
+                "handler": "apprise",
                 "enabled": True,
                 "notify_on": ["error"],
                 "urls": ["pover://user@token"],
             },
         }
         queue.enqueue(job_config, result=None, error=RuntimeError("fail"))
-        plugin = AppriseNotificationPlugin(sender)
+        plugin = AppriseNotificationPlugin(lambda config: sender)
         plugin.send(queue)
         self.assertEqual(len(sender.calls), 1)
 

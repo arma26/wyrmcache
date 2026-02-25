@@ -1,10 +1,11 @@
-name: cedar-moth
 workspace_root: downloads
-temp_root: .state/tmp
 state_dir: .state
-job_defaults:
-  plugin: git
-jobs:
-  - name: git-only
-    url: https://github.com/kelseyhightower/nocode.git
-    dest: kelseyhightower/nocode.git
+temp_dir: .state/tmp
+workspaces:
+  - name: ember-grit
+    jobs:
+      - name: git-only
+        plugin: git
+        url: https://github.com/psf/requests.git
+        dest: repos/requests.git
+        keep_versions: 2

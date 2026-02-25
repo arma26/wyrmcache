@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from src.app import load_config_dir, load_workspace_config, normalize_config
+from src.app import load_config_file, normalize_config
 from src.app import main as app_main
 from src.core import Plugin, PluginResult, ResourceListing
 from test.test_base import LoggedTestCase
@@ -12,75 +12,71 @@ from test.test_base import LoggedTestCase
 WORKSPACE_NAME = "ember-lark"
 
 
-def _write_workspace_config(
+def _write_config_file(
     root: str,
-    filename: str = "00-workspace.yaml",
-    jobs_yaml: str = "jobs: []\n",
-    state_dir: str | None = None,
-    notifications_yaml: str | None = None,
     name: str = WORKSPACE_NAME,
+    jobs_yaml: str = "    jobs: []\n",
+    state_dir: str | None = None,
+    global_env_yaml: str | None = None,
+    workspace_env_yaml: str | None = None,
+    notifications_yaml: str | None = None,
+    workspace_extra_yaml: str | None = None,
 ) -> str:
-    config_dir = os.path.join(root, "config")
-    os.makedirs(config_dir, exist_ok=True)
-    path = os.path.join(config_dir, filename)
+    path = os.path.join(root, "config.yaml")
     workspace_root = os.path.join(root, "downloads")
-    temp_root = os.path.join(root, "tmp")
+    temp_dir = os.path.join(root, "tmp")
     if state_dir is None:
         state_dir = os.path.join(root, "state")
     with open(path, "w", encoding="utf-8") as handle:
-        handle.write(f"name: {name}\n")
         handle.write(f"workspace_root: {workspace_root}\n")
-        handle.write(f"temp_root: {temp_root}\n")
         handle.write(f"state_dir: {state_dir}\n")
+        handle.write(f"temp_dir: {temp_dir}\n")
+        if global_env_yaml:
+            handle.write(global_env_yaml)
         if notifications_yaml:
             handle.write(notifications_yaml)
+        handle.write("workspaces:\n")
+        handle.write(f"  - name: {name}\n")
+        if workspace_env_yaml:
+            handle.write(workspace_env_yaml)
+        if workspace_extra_yaml:
+            handle.write(workspace_extra_yaml)
         handle.write(jobs_yaml)
-    return config_dir
+    return path
 
 
-class TestLoadWorkspaceConfig(LoggedTestCase):
+class TestLoadConfigFile(LoggedTestCase):
     def test_load_config_valid(self):
-        """Loads a minimal valid workspace config."""
-        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as handle:
-            handle.write(
-                "name: ember-lark\n"
-                "workspace_root: downloads\n"
-                "temp_root: .state/tmp\n"
-                "jobs: []\n"
-            )
-            path = handle.name
+        """Loads a minimal valid config file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(tmp)
+            data = load_config_file(config_path)
 
-        data = load_workspace_config(path)
-        self.assertEqual(data["workspace_root"], "downloads")
+        self.assertEqual(data["workspace_root"], os.path.join(tmp, "downloads"))
+        self.assertEqual(data["workspaces"][0]["name"], WORKSPACE_NAME)
 
     def test_load_config_interpolates_env_vars(self):
         """Interpolates environment variables in config values."""
-        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as handle:
-            handle.write(
-                "name: ember-lark\n"
-                "workspace_root: ${TEST_DOWNLOADS}\n"
-                "temp_root: .state/tmp\n"
-                "jobs: []\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            global_env_yaml = "env:\n  ROOT: ${TEST_ROOT}\n"
+            workspace_yaml = "    jobs: []\n"
+            config_path = _write_config_file(
+                tmp, global_env_yaml=global_env_yaml, jobs_yaml=workspace_yaml
             )
-            path = handle.name
 
-        with mock.patch.dict(os.environ, {"TEST_DOWNLOADS": "download-root"}):
-            data = load_workspace_config(path)
-        self.assertEqual(data["workspace_root"], "download-root")
+            with mock.patch.dict(os.environ, {"TEST_ROOT": "download-root"}):
+                data = load_config_file(config_path)
+
+        self.assertEqual(data["env"]["ROOT"], "download-root")
 
     def test_load_config_interpolates_defaults(self):
         """Interpolates defaults when env vars are missing."""
-        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as handle:
-            handle.write(
-                "name: ember-lark\n"
-                "workspace_root: ${MISSING_VAR:-default-root}\n"
-                "temp_root: .state/tmp\n"
-                "jobs: []\n"
-            )
-            path = handle.name
+        with tempfile.TemporaryDirectory() as tmp:
+            global_env_yaml = "env:\n  ROOT: ${MISSING_VAR:-default-root}\n"
+            config_path = _write_config_file(tmp, global_env_yaml=global_env_yaml)
+            data = load_config_file(config_path)
 
-        data = load_workspace_config(path)
-        self.assertEqual(data["workspace_root"], "default-root")
+        self.assertEqual(data["env"]["ROOT"], "default-root")
 
     def test_load_config_invalid_top_level(self):
         """Rejects invalid top-level config types."""
@@ -89,37 +85,44 @@ class TestLoadWorkspaceConfig(LoggedTestCase):
             path = handle.name
 
         with self.assertRaises(ValueError):
-            load_workspace_config(path)
+            load_config_file(path)
 
-    def test_load_config_applies_defaults_and_inheritance(self):
-        """Applies job defaults and inheritance."""
+    def test_load_config_requires_global_keys(self):
+        """Errors when required global keys are missing."""
         with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as handle:
-            handle.write(
-                "name: ember-lark\n"
-                "workspace_root: downloads\n"
-                "temp_root: .state/tmp\n"
-                "job_defaults:\n"
-                "  plugin: shell\n"
-                "  dest: out.txt\n"
-                "jobs:\n"
-                "  - name: first\n"
-                "  - name: second\n"
-                "    inherit: true\n"
-            )
+            handle.write("workspaces: []\n")
             path = handle.name
 
-        data = load_workspace_config(path)
-        self.assertEqual(data["jobs"][0]["plugin"], "shell")
-        self.assertEqual(data["jobs"][0]["dest"], "out.txt")
-        self.assertEqual(data["jobs"][1]["plugin"], "shell")
-        self.assertEqual(data["jobs"][1]["dest"], "out.txt")
+        with self.assertRaises(ValueError):
+            load_config_file(path)
+
+    def test_env_inheritance_priority(self):
+        """Job env overrides workspace env and workspace overrides global env."""
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                global_env_yaml="env:\n  SITE: global\n",
+                workspace_env_yaml="    env:\n      SITE: workspace\n",
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: spider\n"
+                    "        plugin: shell\n"
+                    "        env:\n"
+                    "          SITE: job\n"
+                    "        dest: ${SITE}\n"
+                ),
+            )
+
+            data = load_config_file(config_path)
+
+        job = data["workspaces"][0]["jobs"][0]
+        self.assertEqual(job["env"]["SITE"], "job")
+        self.assertEqual(job["dest"], "job")
 
     def test_normalize_config_does_not_mutate_jobs(self):
         """Keeps the original job mappings unchanged."""
         config = {
             "name": "ember-lark",
-            "workspace_root": "downloads",
-            "temp_root": ".state/tmp",
             "allow_multiple_prunes": True,
             "job_defaults": {"plugin": "curl"},
             "jobs": [
@@ -135,54 +138,29 @@ class TestLoadWorkspaceConfig(LoggedTestCase):
         self.assertEqual(load_config_data["jobs"], original_jobs)
 
 
-class TestConfigDir(LoggedTestCase):
-    def test_config_requires_directory(self):
-        """Errors when --config points at a file."""
+class TestConfigFile(LoggedTestCase):
+    def test_config_requires_file(self):
+        """Errors when --config points at a directory."""
         with tempfile.TemporaryDirectory() as tmp:
-            config_path = os.path.join(tmp, "workspace.yaml")
-            with open(config_path, "w", encoding="utf-8") as handle:
-                handle.write(
-                    "name: ember-lark\n"
-                    "workspace_root: downloads\n"
-                    "temp_root: .state/tmp\n"
-                    "jobs: []\n"
-                )
             with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
-                exit_code = app_main(["--config", config_path])
+                exit_code = app_main(["--config", tmp])
             self.assertEqual(exit_code, 2)
-
-    def test_config_dir_orders_workspaces(self):
-        """Loads workspace files in alphabetical order."""
-        with tempfile.TemporaryDirectory() as tmp:
-            config_dir = os.path.join(tmp, "config")
-            os.makedirs(config_dir, exist_ok=True)
-            with open(os.path.join(config_dir, "02-beta.yaml"), "w", encoding="utf-8") as handle:
-                handle.write(
-                    "name: beta\n"
-                    "workspace_root: downloads\n"
-                    "temp_root: .state/tmp\n"
-                    "jobs: []\n"
-                )
-            with open(os.path.join(config_dir, "01-alpha.yaml"), "w", encoding="utf-8") as handle:
-                handle.write(
-                    "name: alpha\n"
-                    "workspace_root: downloads\n"
-                    "temp_root: .state/tmp\n"
-                    "jobs: []\n"
-                )
-
-            workspaces = load_config_dir(config_dir)
-            names = [workspace["name"] for workspace in workspaces]
-            self.assertEqual(names, ["alpha", "beta"])
 
     def test_workspace_missing_required_keys(self):
         """Errors when required workspace keys are missing."""
-        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as handle:
-            handle.write("name: ember-lark\n")
-            path = handle.name
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = os.path.join(tmp, "config.yaml")
+            with open(config_path, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "workspace_root: downloads\n"
+                    "state_dir: state\n"
+                    "temp_dir: tmp\n"
+                    "workspaces:\n"
+                    "  - jobs: []\n"
+                )
 
-        with self.assertRaises(ValueError):
-            load_workspace_config(path)
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
 
 
 class TestLockfile(LoggedTestCase):
@@ -190,15 +168,15 @@ class TestLockfile(LoggedTestCase):
         """Creates a manual lockfile and exits without running jobs."""
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = os.path.join(tmp, "state")
-            config_dir = _write_workspace_config(
+            config_path = _write_config_file(
                 tmp,
                 state_dir=state_dir,
-                jobs_yaml="jobs:\n  - name: sample\n",
+                jobs_yaml="    jobs:\n      - name: sample\n        plugin: shell\n",
             )
             with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
-                exit_code = app_main(["--config", config_dir, "--lock"])
+                exit_code = app_main(["--config", config_path, "--lock"])
             self.assertEqual(exit_code, 0)
-            lock_path = os.path.join(state_dir, "wyrmcache.lock")
+            lock_path = os.path.join(state_dir, WORKSPACE_NAME, "wyrmcache.lock")
             self.assertTrue(os.path.exists(lock_path))
             with open(lock_path, "r", encoding="utf-8") as handle:
                 self.assertEqual(handle.read().strip(), "manual")
@@ -207,17 +185,18 @@ class TestLockfile(LoggedTestCase):
         """Removes a manual lockfile and exits without running jobs."""
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = os.path.join(tmp, "state")
-            os.makedirs(state_dir, exist_ok=True)
-            lock_path = os.path.join(state_dir, "wyrmcache.lock")
+            workspace_state_dir = os.path.join(state_dir, WORKSPACE_NAME)
+            os.makedirs(workspace_state_dir, exist_ok=True)
+            lock_path = os.path.join(workspace_state_dir, "wyrmcache.lock")
             with open(lock_path, "w", encoding="utf-8") as handle:
                 handle.write("manual")
-            config_dir = _write_workspace_config(
+            config_path = _write_config_file(
                 tmp,
                 state_dir=state_dir,
-                jobs_yaml="jobs:\n  - name: sample\n",
+                jobs_yaml="    jobs:\n      - name: sample\n        plugin: shell\n",
             )
             with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
-                exit_code = app_main(["--config", config_dir, "--unlock"])
+                exit_code = app_main(["--config", config_path, "--unlock"])
             self.assertEqual(exit_code, 0)
             self.assertFalse(os.path.exists(lock_path))
 
@@ -225,75 +204,79 @@ class TestLockfile(LoggedTestCase):
         """Fails when unlocking without a manual lockfile."""
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = os.path.join(tmp, "state")
-            config_dir = _write_workspace_config(
+            config_path = _write_config_file(
                 tmp,
                 state_dir=state_dir,
-                jobs_yaml="jobs:\n  - name: sample\n",
+                jobs_yaml="    jobs:\n      - name: sample\n        plugin: shell\n",
             )
             with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
-                exit_code = app_main(["--config", config_dir, "--unlock"])
+                exit_code = app_main(["--config", config_path, "--unlock"])
             self.assertEqual(exit_code, 2)
 
     def test_unlock_refuses_pid_lockfile(self):
         """Fails when unlocking a non-manual lockfile."""
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = os.path.join(tmp, "state")
-            os.makedirs(state_dir, exist_ok=True)
-            lock_path = os.path.join(state_dir, "wyrmcache.lock")
+            workspace_state_dir = os.path.join(state_dir, WORKSPACE_NAME)
+            os.makedirs(workspace_state_dir, exist_ok=True)
+            lock_path = os.path.join(workspace_state_dir, "wyrmcache.lock")
             with open(lock_path, "w", encoding="utf-8") as handle:
                 handle.write("99999")
-            config_dir = _write_workspace_config(
+            config_path = _write_config_file(
                 tmp,
                 state_dir=state_dir,
-                jobs_yaml="jobs:\n  - name: sample\n",
+                jobs_yaml="    jobs:\n      - name: sample\n        plugin: shell\n",
             )
             with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
-                exit_code = app_main(["--config", config_dir, "--unlock"])
+                exit_code = app_main(["--config", config_path, "--unlock"])
             self.assertEqual(exit_code, 2)
 
     def test_lockfile_blocks_run(self):
         """Stops when the lockfile already exists."""
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = os.path.join(tmp, "state")
-            os.makedirs(state_dir, exist_ok=True)
-            lock_path = os.path.join(state_dir, "wyrmcache.lock")
+            workspace_state_dir = os.path.join(state_dir, WORKSPACE_NAME)
+            os.makedirs(workspace_state_dir, exist_ok=True)
+            lock_path = os.path.join(workspace_state_dir, "wyrmcache.lock")
             with open(lock_path, "w", encoding="utf-8") as handle:
                 handle.write("99999")
-            config_dir = _write_workspace_config(tmp, state_dir=state_dir)
+            config_path = _write_config_file(tmp, state_dir=state_dir)
             with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
-                exit_code = app_main(["--config", config_dir])
+                exit_code = app_main(["--config", config_path])
             self.assertEqual(exit_code, 2)
 
     def test_manual_lockfile_skips_run(self):
         """Skips when a manual lockfile is present."""
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = os.path.join(tmp, "state")
-            os.makedirs(state_dir, exist_ok=True)
-            lock_path = os.path.join(state_dir, "wyrmcache.lock")
+            workspace_state_dir = os.path.join(state_dir, WORKSPACE_NAME)
+            os.makedirs(workspace_state_dir, exist_ok=True)
+            lock_path = os.path.join(workspace_state_dir, "wyrmcache.lock")
             with open(lock_path, "w", encoding="utf-8") as handle:
                 handle.write("manual")
-            config_dir = _write_workspace_config(tmp, state_dir=state_dir)
+            config_path = _write_config_file(tmp, state_dir=state_dir)
             with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
-                exit_code = app_main(["--config", config_dir])
+                exit_code = app_main(["--config", config_path])
             self.assertEqual(exit_code, 0)
 
     def test_lockfile_ignored_when_flag_set(self):
         """Allows run when ignore-lockfile is set."""
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = os.path.join(tmp, "state")
-            os.makedirs(state_dir, exist_ok=True)
-            lock_path = os.path.join(state_dir, "wyrmcache.lock")
+            workspace_state_dir = os.path.join(state_dir, WORKSPACE_NAME)
+            os.makedirs(workspace_state_dir, exist_ok=True)
+            lock_path = os.path.join(workspace_state_dir, "wyrmcache.lock")
             with open(lock_path, "w", encoding="utf-8") as handle:
                 handle.write("99999")
-            config_dir = _write_workspace_config(tmp, state_dir=state_dir)
+            config_path = _write_config_file(tmp, state_dir=state_dir)
             with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
-                exit_code = app_main(["--config", config_dir, "--ignore-lockfile"])
+                exit_code = app_main(["--config", config_path, "--ignore-lockfile"])
             self.assertEqual(exit_code, 0)
 
 
 class TestNotifications(LoggedTestCase):
-    def test_notifications_use_workspace_config(self):
-        """Sends aggregated notifications using the workspace config."""
+    def test_notifications_job_override_selects_named_handlers(self):
+        """Sends notifications using only the job-selected handlers."""
         class DummyPlugin(Plugin):
             name = "shell"
 
@@ -303,16 +286,24 @@ class TestNotifications(LoggedTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             notifications_yaml = (
                 "notifications:\n"
-                "  urls:\n"
-                "    - pover://user@token\n"
+                "  - name: work_pushover\n"
+                "    handler: apprise\n"
+                "    urls:\n"
+                "      - pover://work@token\n"
+                "  - name: personal_pushover\n"
+                "    handler: apprise\n"
+                "    urls:\n"
+                "      - pover://personal@token\n"
             )
-            config_dir = _write_workspace_config(
+            config_path = _write_config_file(
                 tmp,
                 notifications_yaml=notifications_yaml,
                 jobs_yaml=(
-                    "jobs:\n"
-                    "  - name: sample\n"
-                    "    plugin: shell\n"
+                    "    jobs:\n"
+                    "      - name: sample\n"
+                    "        plugin: shell\n"
+                    "        notification_handlers:\n"
+                    "          - work_pushover\n"
                 ),
             )
 
@@ -333,221 +324,82 @@ class TestNotifications(LoggedTestCase):
             ), mock.patch(
                 "sys.stdout"
             ):
-                exit_code = app_main(["--config", config_dir])
+                sender_instance = mock.Mock()
+                sender_factory.return_value = sender_instance
+                exit_code = app_main(["--config", config_path])
 
             self.assertEqual(exit_code, 0)
-            sender_instance = sender_factory.return_value
             sender_instance.send.assert_called_once()
+            self.assertEqual(sender_factory.call_args[0][0]["name"], "work_pushover")
             body = sender_instance.send.call_args.kwargs["body"]
             self.assertIn("job: sample", body)
             self.assertIn("status: ok", body)
 
-    def test_notifications_job_override_disables(self):
-        """Skips notifications when a job disables them."""
-        class DummyPlugin(Plugin):
-            name = "shell"
-
-            def list_resources(self, job, local_state):
-                return ResourceListing(resources=[])
-
+    def test_notifications_unknown_handler_errors(self):
+        """Errors when a job references an unknown handler name."""
         with tempfile.TemporaryDirectory() as tmp:
             notifications_yaml = (
                 "notifications:\n"
-                "  urls:\n"
-                "    - pover://user@token\n"
+                "  - name: work_pushover\n"
+                "    handler: apprise\n"
+                "    urls:\n"
+                "      - pover://work@token\n"
             )
-            config_dir = _write_workspace_config(
+            config_path = _write_config_file(
                 tmp,
                 notifications_yaml=notifications_yaml,
                 jobs_yaml=(
-                    "jobs:\n"
-                    "  - name: sample\n"
-                    "    plugin: shell\n"
-                    "    notifications: false\n"
+                    "    jobs:\n"
+                    "      - name: sample\n"
+                    "        plugin: shell\n"
+                    "        notification_handlers:\n"
+                    "          - missing_handler\n"
                 ),
             )
 
-            def _register(registry):
-                registry.register(DummyPlugin())
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
 
-            with mock.patch(
-                "src.app.register_plugins", side_effect=_register
-            ), mock.patch(
-                "src.app.PluginRegistry.get", return_value=DummyPlugin()
-            ), mock.patch(
-                "src.app.run_job",
-                return_value=PluginResult(updated=True, message="done", changed=1, skipped=0),
-            ), mock.patch(
-                "src.app.build_notification_sender"
-            ) as sender_factory, mock.patch(
-                "sys.stderr"
-            ), mock.patch(
-                "sys.stdout"
-            ):
-                exit_code = app_main(["--config", config_dir])
-
-            self.assertEqual(exit_code, 0)
-            sender_factory.return_value.send.assert_not_called()
-
-    def test_notifications_job_override_disables_when_workspace_enabled(self):
-        """Skips notifications for a single job when workspace is enabled."""
-        class DummyPlugin(Plugin):
-            name = "shell"
-
-            def list_resources(self, job, local_state):
-                return ResourceListing(resources=[])
-
+    def test_notifications_duplicate_names_error(self):
+        """Errors when notification handler names are duplicated."""
         with tempfile.TemporaryDirectory() as tmp:
             notifications_yaml = (
                 "notifications:\n"
-                "  urls:\n"
-                "    - pover://user@token\n"
+                "  - name: work_pushover\n"
+                "    handler: apprise\n"
+                "    urls:\n"
+                "      - pover://work@token\n"
+                "  - name: work_pushover\n"
+                "    handler: apprise\n"
+                "    urls:\n"
+                "      - pover://personal@token\n"
             )
-            config_dir = _write_workspace_config(
+            config_path = _write_config_file(
                 tmp,
                 notifications_yaml=notifications_yaml,
                 jobs_yaml=(
-                    "jobs:\n"
-                    "  - name: disabled-job\n"
-                    "    plugin: shell\n"
-                    "    notifications: false\n"
+                    "    jobs:\n"
+                    "      - name: sample\n"
+                    "        plugin: shell\n"
                 ),
             )
 
-            def _register(registry):
-                registry.register(DummyPlugin())
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
 
-            with mock.patch(
-                "src.app.register_plugins", side_effect=_register
-            ), mock.patch(
-                "src.app.PluginRegistry.get", return_value=DummyPlugin()
-            ), mock.patch(
-                "src.app.run_job",
-                return_value=PluginResult(updated=True, message="done", changed=1, skipped=0),
-            ), mock.patch(
-                "src.app.build_notification_sender"
-            ) as sender_factory, mock.patch(
-                "sys.stderr"
-            ), mock.patch(
-                "sys.stdout"
-            ):
-                exit_code = app_main(["--config", config_dir])
-
-            self.assertEqual(exit_code, 0)
-            sender_factory.return_value.send.assert_not_called()
-
-    def test_notifications_job_override_enables_when_workspace_disabled(self):
-        """Sends notifications only for jobs that override workspace disable."""
-        class DummyPlugin(Plugin):
-            name = "shell"
-
-            def list_resources(self, job, local_state):
-                return ResourceListing(resources=[])
-
+    def test_notifications_reject_workspace_override(self):
+        """Errors when a workspace tries to override notifications."""
         with tempfile.TemporaryDirectory() as tmp:
-            notifications_yaml = (
-                "notifications:\n"
-                "  enabled: false\n"
-                "  urls:\n"
-                "    - pover://user@token\n"
-            )
-            config_dir = _write_workspace_config(
+            config_path = _write_config_file(
                 tmp,
-                notifications_yaml=notifications_yaml,
-                jobs_yaml=(
-                    "jobs:\n"
-                    "  - name: enabled-job\n"
-                    "    plugin: shell\n"
-                    "    notifications: true\n"
-                    "  - name: disabled-job\n"
-                    "    plugin: shell\n"
+                workspace_extra_yaml=(
+                    "    notifications:\n"
+                    "      enabled: false\n"
                 ),
             )
 
-            def _register(registry):
-                registry.register(DummyPlugin())
-
-            results = [
-                PluginResult(updated=True, message="enabled", changed=1, skipped=0),
-                PluginResult(updated=True, message="disabled", changed=1, skipped=0),
-            ]
-
-            with mock.patch(
-                "src.app.register_plugins", side_effect=_register
-            ), mock.patch(
-                "src.app.PluginRegistry.get", return_value=DummyPlugin()
-            ), mock.patch(
-                "src.app.run_job", side_effect=results
-            ), mock.patch(
-                "src.app.build_notification_sender"
-            ) as sender_factory, mock.patch(
-                "sys.stderr"
-            ), mock.patch(
-                "sys.stdout"
-            ):
-                exit_code = app_main(["--config", config_dir])
-
-            self.assertEqual(exit_code, 0)
-            sender_instance = sender_factory.return_value
-            sender_instance.send.assert_called_once()
-            body = sender_instance.send.call_args.kwargs["body"]
-            self.assertIn("job: enabled-job", body)
-            self.assertNotIn("job: disabled-job", body)
-
-    def test_notifications_chunking_and_rate_limit(self):
-        """Chunks notifications and rate-limits between chunks."""
-        class DummyPlugin(Plugin):
-            name = "shell"
-
-            def list_resources(self, job, local_state):
-                return ResourceListing(resources=[])
-
-        with tempfile.TemporaryDirectory() as tmp:
-            notifications_yaml = (
-                "notifications:\n"
-                "  urls:\n"
-                "    - pover://user@token\n"
-                "  max_lines: 4\n"
-                "  rate_limit_seconds: 1\n"
-            )
-            config_dir = _write_workspace_config(
-                tmp,
-                notifications_yaml=notifications_yaml,
-                jobs_yaml=(
-                    "jobs:\n"
-                    "  - name: first\n"
-                    "    plugin: shell\n"
-                    "  - name: second\n"
-                    "    plugin: shell\n"
-                ),
-            )
-
-            def _register(registry):
-                registry.register(DummyPlugin())
-
-            results = [
-                PluginResult(updated=True, message="first", changed=1, skipped=0),
-                PluginResult(updated=True, message="second", changed=1, skipped=0),
-            ]
-
-            with mock.patch(
-                "src.app.register_plugins", side_effect=_register
-            ), mock.patch(
-                "src.app.PluginRegistry.get", return_value=DummyPlugin()
-            ), mock.patch(
-                "src.app.run_job", side_effect=results
-            ), mock.patch(
-                "src.app.build_notification_sender"
-            ) as sender_factory, mock.patch(
-                "sys.stderr"
-            ), mock.patch(
-                "sys.stdout"
-            ):
-                exit_code = app_main(["--config", config_dir])
-
-            self.assertEqual(exit_code, 0)
-            sender_instance = sender_factory.return_value
-            self.assertGreaterEqual(sender_instance.send.call_count, 1)
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
 
 
 if __name__ == "__main__":

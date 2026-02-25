@@ -1,11 +1,12 @@
-name: quartz-owl
 workspace_root: downloads
-temp_root: .state/tmp
 state_dir: .state
-job_defaults:
-  plugin: github_release
-jobs:
-  - name: github-only
-    repo: kelseyhightower/nocode
-    asset_regex: '\.tar.gz$'
-    dest_dir: kelseyhightower/nocode
+temp_dir: .state/tmp
+workspaces:
+  - name: ember-hub
+    jobs:
+      - name: gh-release
+        plugin: github_release
+        owner: psf
+        repo: requests
+        asset_pattern: "*.whl"
+        keep_versions: 2

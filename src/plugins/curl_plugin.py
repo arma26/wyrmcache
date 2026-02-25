@@ -28,7 +28,8 @@ class CurlPlugin(Plugin):
         versions = local_state.get("versions", {})
         local_version = versions.get(resource_key)
         etag = local_version
-        remote_version = _fetch_etag(url, etag)
+        job_env = job.get("env")
+        remote_version = _fetch_etag(url, etag, job_env)
 
         resource = RemoteResource(
             key=resource_key,
@@ -37,6 +38,7 @@ class CurlPlugin(Plugin):
             local_version=local_version,
             meta={
                 "url": url,
+                "env": job_env,
                 "stdout_log_path": job.get("stdout_log_path"),
                 "stderr_log_path": job.get("stderr_log_path"),
             },
@@ -46,7 +48,13 @@ class CurlPlugin(Plugin):
     def fetch(self, resource: RemoteResource, temp_path: str) -> None:
         url = resource.meta["url"]
         cmd = ["curl", "-sS", "-L", "-o", temp_path, url]
-        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=resource.meta.get("env"),
+        )
         _append_log(resource.meta.get("stdout_log_path"), result.stdout)
         _append_log(resource.meta.get("stderr_log_path"), result.stderr)
         if result.returncode != 0:
@@ -81,13 +89,19 @@ def _extract_header(headers: str, header_name: str) -> Optional[str]:
     return None
 
 
-def _fetch_etag(url: str, etag: Optional[str]) -> Optional[str]:
+def _fetch_etag(url: str, etag: Optional[str], env: Optional[Dict[str, Any]]) -> Optional[str]:
     headers_path = _temp_headers_path()
     try:
         cmd = ["curl", "-sS", "-I", "-L", "-D", headers_path, "-o", os.devnull, url]
         if etag:
             cmd.extend(["-H", f"If-None-Match: {etag}"])
-        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+        )
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "curl failed")
         with open(headers_path, "r", encoding="utf-8") as handle:

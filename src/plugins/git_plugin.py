@@ -2,7 +2,7 @@ import hashlib
 import os
 import shutil
 import subprocess
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from ..core import Plugin, RemoteResource, ResourceListing, _append_log
 
@@ -28,7 +28,8 @@ class GitPlugin(Plugin):
 
         versions = local_state.get("versions", {})
         local_version = versions.get(resource_key)
-        ls_remote = _run_ls_remote(url)
+        job_env = job.get("env")
+        ls_remote = _run_ls_remote(url, job_env)
         remote_version = hashlib.md5(ls_remote).hexdigest()
 
         resource = RemoteResource(
@@ -39,6 +40,7 @@ class GitPlugin(Plugin):
             meta={
                 "url": url,
                 "ls_remote": ls_remote,
+                "env": job_env,
                 "stdout_log_path": job.get("stdout_log_path"),
                 "stderr_log_path": job.get("stderr_log_path"),
             },
@@ -58,6 +60,7 @@ class GitPlugin(Plugin):
                 capture_output=True,
                 text=True,
                 check=False,
+                env=resource.meta.get("env"),
             )
         else:
             result = subprocess.run(
@@ -65,6 +68,7 @@ class GitPlugin(Plugin):
                 capture_output=True,
                 text=True,
                 check=False,
+                env=resource.meta.get("env"),
             )
         _append_log(resource.meta.get("stdout_log_path"), result.stdout)
         _append_log(resource.meta.get("stderr_log_path"), result.stderr)
@@ -79,8 +83,10 @@ class GitPlugin(Plugin):
         return f"git plugin error: {exc}"
 
 
-def _run_ls_remote(url: str) -> bytes:
-    result = subprocess.run(["git", "ls-remote", url], capture_output=True, check=False)
+def _run_ls_remote(url: str, env: Optional[Dict[str, Any]]) -> bytes:
+    result = subprocess.run(
+        ["git", "ls-remote", url], capture_output=True, check=False, env=env
+    )
     if result.returncode != 0:
         stderr = result.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(stderr or "git ls-remote failed")

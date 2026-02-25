@@ -2,7 +2,7 @@ import argparse
 import sys
 from typing import Any, Dict, List
 
-from .app import load_config_dir
+from .app import load_config_file
 
 
 def validate_config(config: Dict[str, Any]) -> List[str]:
@@ -29,18 +29,18 @@ def validate_config(config: Dict[str, Any]) -> List[str]:
 
 
 def main(argv: List[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Validate Wyrmcache config directories")
-    parser.add_argument("config", help="Path to config directory")
+    parser = argparse.ArgumentParser(description="Validate a Wyrmcache config file")
+    parser.add_argument("config", help="Path to config file")
     args = parser.parse_args(argv)
 
     try:
-        workspaces = load_config_dir(args.config)
+        config = load_config_file(args.config)
     except ValueError as exc:
         print(exc, file=sys.stderr)
         return 1
 
     errors: List[str] = []
-    for workspace in workspaces:
+    for workspace in config.get("workspaces", []):
         name = workspace.get("name", "workspace")
         for error in validate_config(workspace):
             errors.append(f"{name}: {error}")

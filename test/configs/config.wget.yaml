@@ -1,13 +1,13 @@
-name: pine-harbor
 workspace_root: downloads
-temp_root: .state/tmp
 state_dir: .state
-job_defaults:
-  plugin: wget_crawler
-jobs:
-  - name: crawler-example
-    url: https://lite.cnn.com/
-    ignore_wget_exit_codes: true
-    dest: lite.cnn.com
-    disable_versioning: true
-    wget_args: "--span-hosts -Dlite.cnn.com --recursive --level=1 --force-html -e robots=off --page-requisites --convert-links --adjust-extension --timestamping"
+temp_dir: .state/tmp
+workspaces:
+  - name: ember-spider
+    jobs:
+      - name: wget-crawl
+        plugin: wget_crawler
+        url: https://example.com/
+        dest: spider.log
+        keep_versions: 2
+        wget_args:
+          - "--spider"

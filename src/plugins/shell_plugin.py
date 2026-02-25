@@ -26,7 +26,8 @@ class ShellPlugin(Plugin):
 
         versions = local_state.get("versions", {})
         local_version = versions.get(resource_key)
-        remote_version = _fetch_version(job.get("version_command"))
+        job_env = job.get("env")
+        remote_version = _fetch_version(job.get("version_command"), job_env)
 
         resource = RemoteResource(
             key=resource_key,
@@ -35,6 +36,7 @@ class ShellPlugin(Plugin):
             local_version=local_version,
             meta={
                 "command": command,
+                "env": job_env,
                 "stdout_log_path": job.get("stdout_log_path"),
                 "stderr_log_path": job.get("stderr_log_path"),
             },
@@ -43,7 +45,13 @@ class ShellPlugin(Plugin):
 
     def fetch(self, resource: RemoteResource, temp_path: str) -> None:
         command = resource.meta["command"]
-        result = subprocess.run(command, shell=True, capture_output=True, check=False)
+        result = subprocess.run(
+            command,
+            shell=True,
+            capture_output=True,
+            check=False,
+            env=resource.meta.get("env"),
+        )
         _append_log(resource.meta.get("stdout_log_path"), result.stdout)
         _append_log(resource.meta.get("stderr_log_path"), result.stderr)
         if result.returncode != 0:
@@ -56,10 +64,16 @@ class ShellPlugin(Plugin):
         return f"shell plugin error: {exc}"
 
 
-def _fetch_version(version_command: Optional[str]) -> Optional[str]:
+def _fetch_version(version_command: Optional[str], env: Optional[Dict[str, Any]]) -> Optional[str]:
     if not version_command:
         return None
-    result = subprocess.run(version_command, shell=True, capture_output=True, check=False)
+    result = subprocess.run(
+        version_command,
+        shell=True,
+        capture_output=True,
+        check=False,
+        env=env,
+    )
     if result.returncode != 0:
         stderr = result.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(stderr or "shell version command failed")

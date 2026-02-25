@@ -2,113 +2,148 @@
 
 ## Variable interpolation
 
-Workspace configs support `${VAR}` or `${VAR:-default}`.
+Config values support `${VAR}` or `${VAR:-default}`.
 Missing variables without defaults raise an error.
+Environment variables are merged with priority: job > workspace > global.
 
-## Config directory
+## Config file
 
-`--config` must point to a directory containing one or more workspace files.
-Each file is loaded in alphabetical order. Files are not merged; each file is a
-standalone workspace.
+`--config` must point to a single YAML file. The file contains required global
+settings and a list of workspaces.
 
-## Workspace config
+## Global config
 
-Each workspace file is a YAML mapping with required keys:
+Required keys:
 
-- `name` (required): workspace identifier used for logging.
 - `workspace_root` (required): root directory for finalized downloads.
-- `temp_root` (required): root directory for temp downloads before moving to `workspace_root`.
-- `jobs` (required): list of jobs.
+- `state_dir` (required): root directory for state and lockfiles.
+- `temp_dir` (required): root directory for temp downloads before moving to `workspace_root`.
+- `workspaces` (required): list of workspace mappings.
 
 Optional keys:
 
-- `state_dir` (default: `.state`)
-- `notifications` (optional)
-- `allow_multiple_prunes` (default: false)
-- `job_defaults` (optional)
+- `env` (optional): global environment variables.
+- `notifications` (optional): list of named notification handlers.
 
 Example:
 
 ```yaml
-name: ember-lark
 workspace_root: downloads
-temp_root: .state/tmp
 state_dir: .state
+temp_dir: .state/tmp
+env:
+  SITE: global
 notifications:
-  enabled: true
-  notify_on: all
-  handlers:
-    - apprise
-  urls:
-    - pover://user@token
-  file_path: notifications.log
-  max_chars: 1800
-  max_lines: 25
-  rate_limit_seconds: 0
-job_defaults:
-  plugin: curl
-jobs:
-  - name: curl-job
-    url: https://example.com/file.txt
+  - name: work_pushover
+    handler: apprise
+    urls:
+      - pover://work@token
+  - name: personal_pushover
+    handler: apprise
+    urls:
+      - pover://personal@token
+workspaces:
+  - name: ember-lark
+    env:
+      SITE: workspace
+    job_defaults:
+      plugin: curl
+    jobs:
+      - name: curl-job
+        env:
+          SITE: job
+        url: https://example.com/file.txt
 ```
 
-## Workspace settings
+## Workspace config
+
+Each workspace entry is a YAML mapping with required keys:
+
+- `name` (required): workspace identifier used for logging and paths.
+
+Optional keys:
+
+- `env` (optional)
+- `allow_multiple_prunes` (default: false)
+- `job_defaults` (optional)
+- `jobs` (optional list; defaults to empty)
+
+Workspace settings:
 
 ```yaml
-# Path to the state directory (default: ".state")
-state_dir: .state
-
-# Allow pruning multiple versions in a single run (default: false)
-allow_multiple_prunes: false
-
-# Defaults applied to every job (optional)
-job_defaults:
-  # plugin name to use by default (required unless set per job)
-  plugin: curl
-  # keep the last N versions (default: 3)
-  keep_versions: 3
-  # allow pruning multiple versions for this job (default: false)
-  allow_multiple_prunes: false
-  # disable versioned output (default: false)
-  disable_versioning: false
-  # protect specific epoch versions from pruning (default: [])
-  protected_versions: []
+workspaces:
+  - name: ember-lark
+    env:
+      REGION: west
+    allow_multiple_prunes: false
+    job_defaults:
+      plugin: curl
+      keep_versions: 3
+      allow_multiple_prunes: false
+      disable_versioning: false
+      protected_versions: []
 ```
 
 ## Job settings
 
 ```yaml
-# List of jobs (required)
-jobs:
-  # Common job fields
-  - name: example-job
-    plugin: curl # optional if job_defaults provides it
-    keep_versions: 3 # optional, overrides default
-    allow_multiple_prunes: false # optional, overrides default
-    # disable versioned output (default: false)
-    disable_versioning: false
-    # protect specific epoch versions from pruning (default: [])
-    protected_versions: []
-    # control whether epoch directories are used (default: true unless disabled)
-    use_epoch_dirs: true
-    # override the output directory for this job
-    output_dir: downloads/example-job
-    # optional directory prefix for relative dest paths
-    dest_dir: example-job
-    # minimum run frequency: minute, hour, day, week, month, year
-    frequency: hour
-    # override frequency if the previous run failed
-    frequency_on_failure: minute
-    # job-specific notifications (optional; overrides workspace enable/disable)
-    notifications: false
+workspaces:
+  - name: ember-lark
+    jobs:
+      - name: example-job
+        plugin: curl # optional if job_defaults provides it
+        keep_versions: 3 # optional, overrides default
+        allow_multiple_prunes: false # optional, overrides default
+        disable_versioning: false
+        protected_versions: []
+        use_epoch_dirs: true
+        output_dir: downloads/example-job
+        dest_dir: example-job
+        frequency: hour
+        frequency_on_failure: minute
+        env:
+          SITE: job
 
-    # Optional hooks (shell scripts/commands)
-    pre_command: "echo preparing job"
-    post_command: "echo finished job"
-    # Compare local vs remote after a temp download.
-    # Exit 0 to treat as same; 1 to treat as different.
-    version_compare_command: "diff -q \"$LOCAL_PATH\" \"$REMOTE_PATH\" >/dev/null"
+        pre_command: "echo preparing job"
+        post_command: "echo finished job"
+        version_compare_command: "diff -q \"$LOCAL_PATH\" \"$REMOTE_PATH\" >/dev/null"
 ```
+
+## Notifications
+
+Notifications are configured as a list of named handlers at the global level.
+Jobs select which handlers apply with `notification_handlers`. If omitted, all
+global handlers apply.
+
+```yaml
+notifications:
+  - name: work_pushover
+    handler: apprise
+    urls:
+      - pover://work@token
+  - name: personal_pushover
+    handler: apprise
+    urls:
+      - pover://personal@token
+
+workspaces:
+  - name: ember-lark
+    jobs:
+      - name: work-only
+        plugin: shell
+        notification_handlers:
+          - work_pushover
+```
+
+Each notification handler supports:
+
+- `name` (required)
+- `handler` (required: `apprise`, `stdout`, `file`)
+- `urls` (optional, list)
+- `notify_on` (optional: `all`, `success`, `error`)
+- `enabled` (optional)
+- `max_chars`, `max_lines`, `rate_limit_seconds` (optional)
+- `file_path` (optional, for `file` handler)
 
 ## Plugin settings
 
@@ -143,14 +178,9 @@ jobs:
     url: https://example.com
     dest: spider/log.txt # optional, defaults to spider.log
     dest_dir: spider # optional, prepends to dest
-    # ignore non-zero wget exit codes (default: false)
-    # wget will sometimes cause Make to fail the build
     ignore_wget_exit_codes: false
-    # disable versioned output (default: false)
     disable_versioning: false
-    # write wget output to a log file alongside dest (default: true)
     wget_log: true
-    # full argument string passed to wget
     wget_args: "--reject=*.png,*.jpg"
 
   # git plugin
@@ -162,7 +192,8 @@ jobs:
 
 ## CLI flags
 
-- `--config PATH`: override config directory path (default: `config`)
-- `--downloads-dir DIR`: override `workspace_root` from the config
+- `--config PATH`: path to config file (default: `config.yaml`)
 - `--allow-multiple-prunes`: allow pruning more than one version in a single run
 - `--ignore-lockfile`: ignore an existing lockfile and run anyway
+- `--lock`: create a manual lockfile and exit without running jobs
+- `--unlock`: remove a manual lockfile and exit without running jobs

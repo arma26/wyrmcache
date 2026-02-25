@@ -1,0 +1,29 @@
+workspace_root: downloads
+state_dir: .state
+temp_dir: .state/tmp
+env:
+  SITE: global
+notifications:
+  - name: work_pushover
+    handler: apprise
+    urls:
+      - pover://work@token
+  - name: personal_pushover
+    handler: apprise
+    urls:
+      - pover://personal@token
+workspaces:
+  - name: ember-lark
+    env:
+      SITE: workspace
+    job_defaults:
+      plugin: shell
+    jobs:
+      - name: first
+        env:
+          SITE: job
+        notification_handlers:
+          - work_pushover
+        command: "date -u +%s"
+        version_command: "date -u +%s"
+        dest: ${SITE}/first.txt

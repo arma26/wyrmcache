@@ -4,7 +4,7 @@ import sys
 from typing import Any, Dict, List
 from urllib.parse import urlparse
 
-from src.app import load_config_dir
+from src.app import load_config_file
 from src.config_check import validate_config
 from src.app import main as app_main
 
@@ -58,12 +58,16 @@ def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Download via curl config and verify file creation."
     )
-    parser.add_argument("config", help="Path to config directory")
+    parser.add_argument("config", help="Path to config file")
     args = parser.parse_args(argv)
 
-    workspaces = load_config_dir(args.config)
+    config = load_config_file(args.config)
     workspace = next(
-        (item for item in workspaces if any(job.get("plugin") == "curl" for job in item.get("jobs", []))),
+        (
+            item
+            for item in config.get("workspaces", [])
+            if any(job.get("plugin") == "curl" for job in item.get("jobs", []))
+        ),
         None,
     )
     if not workspace:
@@ -81,16 +85,13 @@ def main(argv: List[str] | None = None) -> int:
         print("No curl job found in config.", file=sys.stderr)
         return 1
 
-    downloads_dir = "download-test"
-    exit_code = app_main(
-        [
-            "--config",
-            args.config,
-            "--downloads-dir",
-            downloads_dir,
-        ]
-    )
+    exit_code = app_main(["--config", args.config])
 
+    downloads_dir = os.path.join(
+        config.get("workspace_root", "downloads"),
+        workspace.get("name", "workspace"),
+        "downloads",
+    )
     dest_path = _resolve_dest_path(
         {**workspace, "downloads_dir": downloads_dir}, job
     )
@@ -104,7 +105,10 @@ def main(argv: List[str] | None = None) -> int:
     _remove_manifest_files(os.path.dirname(dest_path))
     os.remove(dest_path)
 
-    state_dir = workspace.get("state_dir", ".state")
+    state_dir = os.path.join(
+        config.get("state_dir", ".state"),
+        workspace.get("name", "workspace"),
+    )
     state_path = os.path.join(state_dir, "state.json")
     if os.path.exists(state_path):
         os.remove(state_path)

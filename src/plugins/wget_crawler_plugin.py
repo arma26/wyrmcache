@@ -78,7 +78,13 @@ def _run_spider(url: str, job: Dict[str, Any]) -> bytes:
     cmd.append(url)
 
     cwd = job.get("output_dir")
-    result = subprocess.run(cmd, capture_output=True, check=False, cwd=cwd)
+    result = subprocess.run(
+        cmd,
+        capture_output=True,
+        check=False,
+        cwd=cwd,
+        env=job.get("env"),
+    )
     log_path = job.get("wget_log_path")
     if log_path:
         try:

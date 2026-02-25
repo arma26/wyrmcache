@@ -6,51 +6,41 @@ A download archiver with plugin support and version retention.
 
 - Optional (recommended if you use mise): `mise install`
 - Install dependencies (requires network): `uv sync`
-- Create a config directory (required for any run):
-  - `mkdir -p config`
-  - `cp config.example/00-workspace.yaml config/00-workspace.yaml`
-  - Edit `config/00-workspace.yaml` to define your workspace and jobs.
+- Create a config file (required for any run):
+  - `cp config.example.yaml config.yaml`
+  - Edit `config.yaml` to define globals, workspaces, and jobs.
 - Config values can interpolate env vars like `${VAR}` or `${VAR:-default}`.
-- Run: `uv run python -m src --config config`
+- Run: `uv run python -m src --config config.yaml`
 
 ## Example commands
 
 ```bash
-# Run with your main config directory
-uv run python -m src --config config
+# Run with your main config file
+uv run python -m src --config config.yaml
 
-# Run with a custom config directory
-uv run python -m src --config /path/to/config-dir
+# Run with a custom config file
+uv run python -m src --config /path/to/config.yaml
 
-# Run with the sample configs (runs each workspace file in test/configs)
-uv run python -m src --config test/configs
-
-# Run a single sample config by copying it into a temp directory
-mkdir -p sample-config
-cp test/configs/config.shell.yaml sample-config/00-workspace.yaml
-uv run python -m src --config sample-config
-
-# Override downloads directory
-uv run python -m src --config config --downloads-dir download-test
+# Run a sample config
+uv run python -m src --config test/configs/config.shell.yaml
 
 # Allow multiple prunes in one run (use with care)
-uv run python -m src --config config --allow-multiple-prunes
+uv run python -m src --config config.yaml --allow-multiple-prunes
 
 # Manually lock or unlock, to toggle work if being used in a cron
-uv run python -m src --config config --lock
-uv run python -m src --config config --unlock
+uv run python -m src --config config.yaml --lock
+uv run python -m src --config config.yaml --unlock
 
 # Ignore lockfile and force a run
-uv run python -m src --config config --ignore-lockfile
+uv run python -m src --config config.yaml --ignore-lockfile
 
 # Validate configs
-uv run python -m src.config_check test/configs
+uv run python -m src.config_check config.yaml
 ```
 
 Notes:
-- Each file in the config directory is a standalone workspace. Files are loaded
-  in alphabetical order and are not merged.
-- `config.shell.yaml` is the fastest offline smoke test.
+- Each file in `test/configs/` is a standalone config file.
+- `config.shell.yaml` is the fastest offline smoke test in `test/configs/`.
 - `config.wget.yaml` can be slow and log 404s; that's expected for public sites.
 - The sample configs that fetch from the network (`config.curl.yaml`, `config.github.yaml`,
   `config.git.yaml`, `config.wget.yaml`) require internet access.
@@ -114,23 +104,30 @@ to pin specific epoch versions so they are never pruned.
 
 ## Workspace layout
 
-Downloads are written under `workspace_root` from the workspace config using:
-`workspace_root/<job name>/<epoch>/`.
+Downloads are written under the global `workspace_root` using:
+`workspace_root/<workspace-name>/downloads/<job name>/<epoch>/`.
+
+Logs are written per run under:
+`workspace_root/<workspace-name>/<epoch>/logs/`.
+
+State and temp data are rooted at the global paths:
+- `state_dir/<workspace-name>/state.json`
+- `temp_dir/<workspace-name>/`
 
 ## Notifications
 
-Notifications are configured in the workspace config. Jobs can opt out with
-`notifications: false` or opt in when workspace notifications are disabled with
-`notifications: true`.
+Notifications are configured globally as a list of named handlers. Jobs can
+select which handlers apply by setting `notification_handlers`.
 
-Apprise is the default notification backend. Configure `notifications.urls` with
-Apprise destinations (`mailto://...`, `discord://...`, `slack://...`, etc.).
-You can also switch `notifications.handlers` to `stdout` and/or `file`.
+Apprise is the default notification backend. Configure each handler with `handler`
+and `urls` using Apprise destinations (`mailto://...`, `discord://...`, `slack://...`, etc.).
+Supported handlers are `apprise`, `stdout`, and `file`.
 
 ## Variable interpolation
 
-Workspace configs support `${VAR}` or `${VAR:-default}`.
-Missing variables without defaults raise an error.
+Config values support `${VAR}` or `${VAR:-default}`. Missing variables without
+defaults raise an error. Environment variables are merged with the following
+priority: job > workspace > global.
 
 ## File handling and protections
 
@@ -152,19 +149,39 @@ Missing variables without defaults raise an error.
 
 See `CONFIG.md` for the full, commented config reference and defaults.
 
-Example workspace file:
+Example config file:
 
 ```yaml
-name: ember-lark
 workspace_root: downloads
-temp_root: .state/tmp
-job_defaults:
-  plugin: shell
-jobs:
-  - name: first
+state_dir: .state
+temp_dir: .state/tmp
+env:
+  SITE: global
+notifications:
+  - name: work_pushover
+    handler: apprise
+    urls:
+      - pover://work@token
+  - name: personal_pushover
+    handler: apprise
+    urls:
+      - pover://personal@token
+workspaces:
+  - name: ember-lark
+    env:
+      SITE: workspace
+    job_defaults:
+      plugin: shell
+    jobs:
+      - name: first
+        env:
+          SITE: job
+        notification_handlers:
+          - work_pushover
+        dest: ${SITE}/first.txt
 ```
 
-Jobs write to `workspace_root/<job name>/` by default unless you set `dest`, `dest_dir`, or absolute paths.
+Jobs write under `workspace_root/<workspace-name>/downloads/` unless you set `dest`, `dest_dir`, or absolute paths.
 
 ## Testing
 

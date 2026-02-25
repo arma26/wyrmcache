@@ -1,29 +1,30 @@
-name: ember-harbor
 workspace_root: downloads
-temp_root: .state/tmp
 state_dir: .state
-job_defaults:
-  plugin: shell
-jobs:
-  - name: shell-only
-    command: "date -u +%s"
-    version_command: "date -u +%s"
-    dest: shell/epoch.txt
-    pre_command: "echo preparing shell output"
-    post_command: "echo packaged shell output"
-    version_compare_command: "diff -q \"$LOCAL_PATH\" \"$REMOTE_PATH\" >/dev/null"
-  - name: shell-hour
-    inherit: true
-    command: "date -u +%H"
-    version_command: "date -u +%H"
-    dest: shell/hour.txt
-  - name: shell-minute
-    inherit: true
-    command: "date -u +%M"
-    version_command: "date -u +%M"
-    dest: shell/minute.txt
-  - name: shell-second
-    inherit: true
-    command: "date -u +%S"
-    version_command: "date -u +%S"
-    dest: shell/second.txt
+temp_dir: .state/tmp
+workspaces:
+  - name: ember-harbor
+    job_defaults:
+      plugin: shell
+    jobs:
+      - name: shell-only
+        command: "date -u +%s"
+        version_command: "date -u +%s"
+        dest: shell/epoch.txt
+        pre_command: "echo preparing shell output"
+        post_command: "echo packaged shell output"
+        version_compare_command: "diff -q \"$LOCAL_PATH\" \"$REMOTE_PATH\" >/dev/null"
+      - name: shell-hour
+        inherit: true
+        command: "date -u +%H"
+        version_command: "date -u +%H"
+        dest: shell/hour.txt
+      - name: shell-minute
+        inherit: true
+        command: "date -u +%M"
+        version_command: "date -u +%M"
+        dest: shell/minute.txt
+      - name: shell-second
+        inherit: true
+        command: "date -u +%S"
+        version_command: "date -u +%S"
+        dest: shell/second.txt

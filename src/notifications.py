@@ -4,79 +4,50 @@ from typing import Any, Dict, List, Optional, Tuple, Sequence
 import apprise
 
 
-def normalize_notifications(value: Any) -> Optional[Dict[str, Any]]:
+def normalize_named_notifications(value: Any) -> Dict[str, Dict[str, Any]]:
     if value is None:
-        return None
-    if value is False:
-        return {
-            "enabled": False,
-            "urls": [],
-            "max_chars": 1800,
-            "max_lines": 25,
-            "rate_limit_seconds": 0.0,
+        return {}
+    if not isinstance(value, list):
+        raise ValueError("notifications must be a list of mappings")
+    normalized: Dict[str, Dict[str, Any]] = {}
+    for index, item in enumerate(value):
+        if not isinstance(item, dict):
+            raise ValueError("notifications entries must be mappings")
+        name = item.get("name")
+        if not name:
+            raise ValueError("notifications entries require a name")
+        if name in normalized:
+            raise ValueError(f"notifications entry name must be unique: {name}")
+        handler = item.get("handler")
+        if not handler:
+            raise ValueError(f"notifications entry {name} requires a handler")
+        config: Dict[str, Any] = {
+            "name": str(name),
+            "handler": _normalize_handler(handler),
         }
-    if not isinstance(value, dict):
-        raise ValueError("notifications must be a mapping when provided")
-    normalized: Dict[str, Any] = {}
-    if "enabled" in value:
-        normalized["enabled"] = bool(value["enabled"])
-    if "urls" in value:
-        urls = value["urls"]
-        if urls is None:
-            urls = []
-        elif isinstance(urls, str):
-            urls = [urls]
-        elif not isinstance(urls, list):
-            raise ValueError("notifications urls must be a list")
-        normalized["urls"] = urls
-    if "max_chars" in value:
-        normalized["max_chars"] = int(value["max_chars"])
-    if "max_lines" in value:
-        normalized["max_lines"] = int(value["max_lines"])
-    if "rate_limit_seconds" in value:
-        normalized["rate_limit_seconds"] = float(value["rate_limit_seconds"])
-    if "notify_on" in value:
-        normalized["notify_on"] = _normalize_notify_on(value["notify_on"])
-    if "handlers" in value:
-        normalized["handlers"] = _normalize_handlers(value["handlers"])
-    if "file_path" in value:
-        normalized["file_path"] = str(value["file_path"])
+        if "enabled" in item:
+            config["enabled"] = bool(item["enabled"])
+        if "urls" in item:
+            urls = item["urls"]
+            if urls is None:
+                urls = []
+            elif isinstance(urls, str):
+                urls = [urls]
+            elif not isinstance(urls, list):
+                raise ValueError("notifications urls must be a list")
+            config["urls"] = urls
+        if "max_chars" in item:
+            config["max_chars"] = int(item["max_chars"])
+        if "max_lines" in item:
+            config["max_lines"] = int(item["max_lines"])
+        if "rate_limit_seconds" in item:
+            config["rate_limit_seconds"] = float(item["rate_limit_seconds"])
+        if "notify_on" in item:
+            config["notify_on"] = _normalize_notify_on(item["notify_on"])
+        if "file_path" in item:
+            config["file_path"] = str(item["file_path"])
+        normalized[str(name)] = config
     return normalized
-
-
-def merge_notifications(
-    global_config: Optional[Dict[str, Any]], job_config: Any
-) -> Optional[Dict[str, Any]]:
-    if job_config is None:
-        return global_config
-    if job_config is False:
-        return {
-            "enabled": False,
-            "urls": [],
-            "max_chars": 1800,
-            "max_lines": 25,
-            "rate_limit_seconds": 0.0,
-        }
-    if job_config is True:
-        job_config = {"enabled": True}
-    if not isinstance(job_config, dict):
-        raise ValueError("job notifications must be a mapping or boolean when provided")
-    merged = dict(global_config or {})
-    allowed_keys = {"enabled"}
-    extra_keys = set(job_config.keys()) - allowed_keys
-    if extra_keys:
-        raise ValueError("job notifications may only override 'enabled'")
-    if "enabled" in job_config:
-        merged["enabled"] = bool(job_config["enabled"])
-    merged.setdefault("enabled", True)
-    merged.setdefault("urls", [])
-    merged.setdefault("max_chars", 1800)
-    merged.setdefault("max_lines", 25)
-    merged.setdefault("rate_limit_seconds", 0.0)
-    merged.setdefault("notify_on", ["all"])
-    merged.setdefault("handlers", ["apprise"])
-    merged.setdefault("file_path", "notifications.log")
-    return merged
 
 
 def format_job_notification_lines(
@@ -200,36 +171,44 @@ class NotificationQueue:
         result: Any,
         error: Optional[Exception],
     ) -> None:
-        notifications = job_config.get("notifications") or {}
-        if not notifications.get("enabled", True):
-            return
-        notify_on = notifications.get("notify_on", ["all"])
-        if not _should_notify(notify_on, result, error):
-            return
-        urls = notifications.get("urls") or []
-        if not urls:
-            return
-        key = (
-            tuple(urls),
-            notifications.get("max_chars", 1800),
-            notifications.get("max_lines", 25),
-            notifications.get("rate_limit_seconds", 0.0),
-        )
-        group = self._groups.setdefault(key, {"config": notifications, "entries": []})
-        group["entries"].append(format_job_notification_lines(job_config, result, error))
+        notifications = job_config.get("notifications") or []
+        if isinstance(notifications, dict):
+            notifications = [notifications]
+        for config in notifications:
+            if not config.get("enabled", True):
+                continue
+            notify_on = config.get("notify_on", ["all"])
+            if not _should_notify(notify_on, result, error):
+                continue
+            urls = config.get("urls") or []
+            if not urls:
+                continue
+            key = (
+                config.get("handler"),
+                tuple(urls),
+                config.get("file_path"),
+                config.get("max_chars", 1800),
+                config.get("max_lines", 25),
+                config.get("rate_limit_seconds", 0.0),
+            )
+            group = self._groups.setdefault(key, {"config": config, "entries": []})
+            group["entries"].append(
+                format_job_notification_lines(job_config, result, error)
+            )
 
     def groups(self) -> List[Dict[str, Any]]:
         return list(self._groups.values())
 
 
 class AppriseNotificationPlugin:
-    def __init__(self, sender: Any) -> None:
-        self._sender = sender
+    def __init__(self, sender_factory: Any) -> None:
+        self._sender_factory = sender_factory
 
     def send(self, queue: NotificationQueue) -> None:
         for group in queue.groups():
             config = group["config"]
             entries = group["entries"]
+            sender = self._sender_factory(config)
             chunks = build_notification_chunks(
                 entries,
                 max_lines=int(config.get("max_lines", 25)),
@@ -245,7 +224,7 @@ class AppriseNotificationPlugin:
             urls = list(config.get("urls") or [])
             rate_limit = float(config.get("rate_limit_seconds", 0.0))
             for index, chunk in enumerate(chunks):
-                self._sender.send(urls=urls, title=title, body=chunk)
+                sender.send(urls=urls, title=title, body=chunk)
                 if rate_limit > 0 and index < len(chunks) - 1:
                     time.sleep(rate_limit)
 
@@ -281,39 +260,23 @@ def _should_notify(
     return "success" in notify_on
 
 
-def _normalize_handlers(value: Any) -> List[str]:
-    if value is None:
-        return ["apprise"]
-    if isinstance(value, str):
-        values = [value]
-    elif isinstance(value, list):
-        values = value
-    else:
-        raise ValueError("notifications handlers must be a string or list")
-    normalized = []
-    for item in values:
-        entry = str(item).strip().lower()
-        if entry in ("apprise", "stdout", "file"):
-            normalized.append(entry)
-        else:
-            raise ValueError("notifications handlers must be apprise, stdout, or file")
-    return normalized or ["apprise"]
+def _normalize_handler(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError("notifications handler must be a string")
+    entry = value.strip().lower()
+    if entry not in ("apprise", "stdout", "file"):
+        raise ValueError("notifications handler must be apprise, stdout, or file")
+    return entry
 
 
 def build_notification_sender(config: Optional[Dict[str, Any]]) -> Any:
     if not config:
         return NullSender()
-    handlers = config.get("handlers") or ["apprise"]
-    senders: List[Any] = []
-    for handler in handlers:
-        if handler == "apprise":
-            senders.append(AppriseSender())
-        elif handler == "stdout":
-            senders.append(StdoutSender())
-        elif handler == "file":
-            senders.append(FileSender(config.get("file_path", "notifications.log")))
-    if not senders:
-        return NullSender()
-    if len(senders) == 1:
-        return senders[0]
-    return MultiSender(senders)
+    handler = config.get("handler")
+    if handler == "apprise":
+        return AppriseSender()
+    if handler == "stdout":
+        return StdoutSender()
+    if handler == "file":
+        return FileSender(config.get("file_path", "notifications.log"))
+    raise ValueError("notifications handler must be apprise, stdout, or file")

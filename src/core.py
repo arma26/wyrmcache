@@ -408,6 +408,7 @@ def resolve_job_config(job: Dict[str, Any], downloads_dir: str) -> Dict[str, Any
 def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_dir: str) -> PluginResult:
     """Execute a job using the plugin workflow and update state."""
     job_config = resolve_job_config(job, downloads_dir)
+    job_env = job_config.get("env")
     plugin_state = state.get_plugin_state(plugin.name)
     versions = dict(plugin_state.get("versions", {}))
     local_state = dict(plugin_state)
@@ -424,6 +425,7 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
         "pre_command",
         job_config.get("stdout_log_path"),
         job_config.get("stderr_log_path"),
+        job_env,
     )
     try:
         listing = plugin.list_resources(job_config, local_state)
@@ -472,6 +474,7 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
             temp_path,
             job_config.get("stdout_log_path"),
             job_config.get("stderr_log_path"),
+            job_env,
         ):
             os.remove(temp_path)
             skipped += 1
@@ -522,6 +525,7 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
         "post_command",
         job_config.get("stdout_log_path"),
         job_config.get("stderr_log_path"),
+        job_env,
     )
     _cleanup_temp_root(
         job_config.get("temp_root"),
@@ -620,12 +624,18 @@ def _run_command(
     label: str,
     stdout_log_path: Optional[str] = None,
     stderr_log_path: Optional[str] = None,
+    env: Optional[Dict[str, str]] = None,
 ) -> None:
     """Run a shell command and raise if it fails."""
     if not command:
         return
     result = subprocess.run(
-        command, shell=True, capture_output=True, text=True, check=False
+        command,
+        shell=True,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
     )
     _append_log(stdout_log_path, result.stdout)
     _append_log(stderr_log_path, result.stderr)
@@ -643,6 +653,7 @@ def _version_override_says_same(
     temp_path: str,
     stdout_log_path: Optional[str] = None,
     stderr_log_path: Optional[str] = None,
+    env: Optional[Dict[str, str]] = None,
 ) -> bool:
     """Return True when the override command treats local/remote as the same."""
     if not command:
@@ -653,15 +664,20 @@ def _version_override_says_same(
     if not local_path or not os.path.exists(local_path):
         return False
 
-    env = os.environ.copy()
-    env["LOCAL_PATH"] = local_path
-    env["REMOTE_PATH"] = temp_path
+    merged_env = dict(env or os.environ)
+    merged_env["LOCAL_PATH"] = local_path
+    merged_env["REMOTE_PATH"] = temp_path
     if local_version is not None:
-        env["LOCAL_VERSION"] = local_version
+        merged_env["LOCAL_VERSION"] = local_version
     if remote_version is not None:
-        env["REMOTE_VERSION"] = remote_version
+        merged_env["REMOTE_VERSION"] = remote_version
     result = subprocess.run(
-        command, shell=True, env=env, capture_output=True, text=True, check=False
+        command,
+        shell=True,
+        env=merged_env,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     _append_log(stdout_log_path, result.stdout)
     _append_log(stderr_log_path, result.stderr)

@@ -1,10 +1,7 @@
-name: storm-forge
 workspace_root: downloads
-temp_root: .state/tmp
 state_dir: .state
-jobs:
-  - name: fail-shell
-    plugin: shell
-    command: "exit 1"
-    dest: fail.txt
-    notifications: true
+temp_dir: .state/tmp
+workspaces:
+  - name: ember-bad
+    jobs:
+      - name: missing-plugin
