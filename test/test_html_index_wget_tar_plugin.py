@@ -37,6 +37,51 @@ def _find_download(root: str, relative_path: str) -> str:
 
 
 class TestHtmlIndexWgetTarPlugin(LoggedTestCase):
+    def test_passes_curl_args_and_wget_args(self):
+        plugin = HtmlIndexWgetTarPlugin()
+        job = {
+            "plugin": "html_index_wget_tar",
+            "url": "https://example.com/packages/",
+            "dir_glob": "pkg-*",
+            "curl_args": ["--connect-timeout", "5"],
+            "wget_args": "--timeout=5 --tries=1",
+            "dest": "bundles/pkg.tar",
+        }
+
+        def _urlopen(req, timeout=30):
+            raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)
+
+        commands = []
+
+        def _run(cmd, capture_output, text, check, env):
+            _ = capture_output, text, check, env
+            commands.append(cmd)
+            if cmd[:2] == ["curl", "-fsSL"]:
+                self.assertIn("--connect-timeout", cmd)
+                self.assertIn("5", cmd)
+                return mock.Mock(
+                    returncode=0,
+                    stdout='<a href="pkg-2025-01-01/">pkg-2025-01-01/</a>',
+                    stderr="",
+                )
+            self.assertIn("--timeout=5", cmd)
+            self.assertIn("--tries=1", cmd)
+            out_dir = cmd[cmd.index("-P") + 1]
+            os.makedirs(os.path.join(out_dir, "pkg"), exist_ok=True)
+            with open(os.path.join(out_dir, "pkg", "file.bin"), "wb") as handle:
+                handle.write(b"x")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("urllib.request.urlopen", side_effect=_urlopen), mock.patch(
+                "subprocess.run", side_effect=_run
+            ):
+                result = run_job(plugin, job, state, downloads)
+            self.assertTrue(result.updated)
+            self.assertEqual(len(commands), 2)
+
     def test_uses_resolve_ip_for_index_and_download(self):
         plugin = HtmlIndexWgetTarPlugin()
         job = {

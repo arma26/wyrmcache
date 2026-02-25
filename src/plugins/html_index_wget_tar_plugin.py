@@ -2,6 +2,7 @@ import fnmatch
 import hashlib
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tarfile
@@ -41,6 +42,8 @@ class HtmlIndexWgetTarPlugin(Plugin):
         user_agent = str(job.get("user_agent") or DEFAULT_USER_AGENT)
         resolve_ip = _normalize_resolve_ip(job.get("resolve_ip"))
         resolve_host = _resolve_host(index_url)
+        curl_args = _normalize_command_args(job.get("curl_args"), "curl_args")
+        wget_args = _normalize_command_args(job.get("wget_args"), "wget_args")
 
         links = _fetch_links(
             index_url,
@@ -51,6 +54,7 @@ class HtmlIndexWgetTarPlugin(Plugin):
             job.get("stderr_log_path"),
             resolve_host,
             resolve_ip,
+            curl_args,
         )
         selected_name, selected_url = _select_newest_dir(links, index_url, dir_glob)
         if not selected_name:
@@ -81,6 +85,7 @@ class HtmlIndexWgetTarPlugin(Plugin):
                         "stderr_log_path": job.get("stderr_log_path"),
                         "resolve_host": resolve_host,
                         "resolve_ip": resolve_ip,
+                        "wget_args": wget_args,
                     },
                 )
             ]
@@ -95,6 +100,7 @@ class HtmlIndexWgetTarPlugin(Plugin):
         stderr_log_path = resource.meta.get("stderr_log_path")
         resolve_host = resource.meta.get("resolve_host")
         resolve_ip = resource.meta.get("resolve_ip")
+        wget_args = list(resource.meta.get("wget_args") or [])
 
         staging_root = tempfile.mkdtemp(prefix=".html-index-wget-")
         try:
@@ -108,6 +114,7 @@ class HtmlIndexWgetTarPlugin(Plugin):
                 stderr_log_path,
                 resolve_host,
                 resolve_ip,
+                wget_args,
             )
             files = _collect_files(staging_root, artifact_globs)
             if not files:
@@ -158,6 +165,7 @@ def _fetch_links(
     stderr_log_path: Optional[str] = None,
     resolve_host: Optional[str] = None,
     resolve_ip: Optional[str] = None,
+    curl_args: Optional[List[str]] = None,
 ) -> List[IndexLink]:
     if index_html_file:
         with open(index_html_file, "r", encoding="utf-8") as handle:
@@ -171,6 +179,7 @@ def _fetch_links(
             stderr_log_path,
             resolve_host,
             resolve_ip,
+            curl_args or [],
         )
     else:
         request = urllib.request.Request(url, headers={"User-Agent": user_agent})
@@ -188,6 +197,7 @@ def _fetch_links(
                 stderr_log_path,
                 resolve_host,
                 resolve_ip,
+                curl_args or [],
             )
     parser = _LinkParser()
     parser.feed(body)
@@ -301,8 +311,12 @@ def _fetch_index_with_curl(
     stderr_log_path: Optional[str],
     resolve_host: Optional[str] = None,
     resolve_ip: Optional[str] = None,
+    curl_args: Optional[List[str]] = None,
 ) -> str:
-    cmd = ["curl", "-fsSL", "-A", user_agent, url]
+    cmd = ["curl", "-fsSL", "-A", user_agent]
+    if curl_args:
+        cmd.extend(curl_args)
+    cmd.append(url)
     if resolve_host and resolve_ip:
         cmd.extend(["--resolve", f"{resolve_host}:443:{resolve_ip}"])
         cmd.extend(["--resolve", f"{resolve_host}:80:{resolve_ip}"])
@@ -334,6 +348,7 @@ def _wget_directory(
     stderr_log_path: Optional[str],
     resolve_host: Optional[str],
     resolve_ip: Optional[str],
+    wget_args: List[str],
 ) -> None:
     wget_bin = _resolve_wget_binary()
     cmd = [
@@ -347,6 +362,8 @@ def _wget_directory(
         "-P",
         output_dir,
     ]
+    if wget_args:
+        cmd.extend(wget_args)
     if artifact_globs:
         cmd.extend(["--accept", ",".join(artifact_globs)])
     target_url = url
@@ -405,6 +422,22 @@ def _normalize_resolve_ip(value: Any) -> Optional[str]:
     if not text:
         return None
     return text
+
+
+def _normalize_command_args(value: Any, field_name: str) -> List[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return shlex.split(value)
+    if isinstance(value, list):
+        normalized: List[str] = []
+        for item in value:
+            if isinstance(item, str):
+                normalized.extend(shlex.split(item))
+            else:
+                normalized.append(str(item))
+        return normalized
+    raise ValueError(f"{field_name} must be a string or list")
 
 
 def _collect_files(root: str, artifact_globs: List[str]) -> List[str]:
