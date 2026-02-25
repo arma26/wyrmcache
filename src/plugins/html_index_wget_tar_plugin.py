@@ -31,7 +31,7 @@ class HtmlIndexWgetTarPlugin(Plugin):
         dir_glob = str(job.get("dir_glob") or "*")
         artifact_globs = _normalize_globs(job.get("artifact_globs"))
 
-        links = _fetch_links(index_url)
+        links = _fetch_links(index_url, job.get("index_html_file"))
         selected_name, selected_url = _select_newest_dir(links, index_url, dir_glob)
         if not selected_name:
             raise ValueError(
@@ -52,6 +52,7 @@ class HtmlIndexWgetTarPlugin(Plugin):
                     remote_version=remote_version,
                     local_version=local_version,
                     meta={
+                        "selected_dir": selected_name,
                         "selected_url": selected_url,
                         "artifact_globs": artifact_globs,
                         "env": job.get("env"),
@@ -93,10 +94,14 @@ class _LinkParser(HTMLParser):
                 return
 
 
-def _fetch_links(url: str) -> List[str]:
-    request = urllib.request.Request(url, headers={"User-Agent": "wyrmcache"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        body = response.read().decode("utf-8", errors="replace")
+def _fetch_links(url: str, index_html_file: Optional[str] = None) -> List[str]:
+    if index_html_file:
+        with open(index_html_file, "r", encoding="utf-8") as handle:
+            body = handle.read()
+    else:
+        request = urllib.request.Request(url, headers={"User-Agent": "wyrmcache"})
+        with urllib.request.urlopen(request, timeout=30) as response:
+            body = response.read().decode("utf-8", errors="replace")
     parser = _LinkParser()
     parser.feed(body)
     return parser.links
