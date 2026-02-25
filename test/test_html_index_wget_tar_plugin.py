@@ -60,7 +60,7 @@ class TestHtmlIndexWgetTarPlugin(LoggedTestCase):
 
         def _run(cmd, capture_output, text, check, env):
             _ = capture_output, text, check, env
-            if "-O" in cmd and "-" in cmd:
+            if cmd[:2] == ["curl", "-fsSL"]:
                 calls["index"] += 1
                 return mock.Mock(returncode=0, stdout=index_html, stderr="")
             calls["download"] += 1

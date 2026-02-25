@@ -111,7 +111,7 @@ def _fetch_links(
         except urllib.error.HTTPError as exc:
             if exc.code != 403:
                 raise
-            body = _fetch_index_with_wget(url, env)
+            body = _fetch_index_with_curl(url, env)
     parser = _LinkParser()
     parser.feed(body)
     return parser.links
@@ -171,9 +171,8 @@ def _normalize_globs(value: Any) -> List[str]:
     return value
 
 
-def _fetch_index_with_wget(url: str, env: Optional[Dict[str, Any]]) -> str:
-    wget_bin = _resolve_wget_binary()
-    cmd = [wget_bin, "--no-verbose", "-O", "-", url]
+def _fetch_index_with_curl(url: str, env: Optional[Dict[str, Any]]) -> str:
+    cmd = ["curl", "-fsSL", url]
     result = subprocess.run(
         cmd,
         capture_output=True,
@@ -182,7 +181,7 @@ def _fetch_index_with_wget(url: str, env: Optional[Dict[str, Any]]) -> str:
         env=env,
     )
     if result.returncode != 0:
-        raise RuntimeError(result.stderr.strip() or "wget failed to fetch html index")
+        raise RuntimeError(result.stderr.strip() or "curl failed to fetch html index")
     return result.stdout
 
 
