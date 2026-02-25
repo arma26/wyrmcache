@@ -2,6 +2,7 @@ import os
 import tarfile
 import tempfile
 import unittest
+import urllib.error
 from unittest import mock
 
 from src.core import StateStore, run_job
@@ -36,6 +37,50 @@ def _find_download(root: str, relative_path: str) -> str:
 
 
 class TestHtmlIndexWgetTarPlugin(LoggedTestCase):
+    def test_falls_back_to_wget_for_index_when_http_forbidden(self):
+        plugin = HtmlIndexWgetTarPlugin()
+        job = {
+            "plugin": "html_index_wget_tar",
+            "url": "https://example.com/packages/",
+            "dir_glob": "next-*",
+            "dest": "bundles/next.tar",
+        }
+
+        index_html = (
+            "<html><body>"
+            '<a href="next-2026-01-01/">next-2026-01-01/</a>'
+            '<a href="next-2026-02-20/">next-2026-02-20/</a>'
+            "</body></html>"
+        )
+
+        def _urlopen(req, timeout=30):
+            raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)
+
+        calls = {"index": 0, "download": 0}
+
+        def _run(cmd, capture_output, text, check, env):
+            _ = capture_output, text, check, env
+            if cmd[:4] == ["wget", "--no-verbose", "-O", "-"]:
+                calls["index"] += 1
+                return mock.Mock(returncode=0, stdout=index_html, stderr="")
+            calls["download"] += 1
+            out_dir = cmd[cmd.index("-P") + 1]
+            os.makedirs(os.path.join(out_dir, "release"), exist_ok=True)
+            with open(os.path.join(out_dir, "release", "next.deb"), "wb") as handle:
+                handle.write(b"pkg")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("urllib.request.urlopen", side_effect=_urlopen), mock.patch(
+                "subprocess.run", side_effect=_run
+            ):
+                result = run_job(plugin, job, state, downloads)
+            self.assertTrue(result.updated)
+            self.assertEqual(calls["index"], 1)
+            self.assertEqual(calls["download"], 1)
+
     def test_selects_newest_matching_dir(self):
         plugin = HtmlIndexWgetTarPlugin()
         job = {

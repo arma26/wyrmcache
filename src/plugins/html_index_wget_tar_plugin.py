@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
@@ -31,7 +32,7 @@ class HtmlIndexWgetTarPlugin(Plugin):
         dir_glob = str(job.get("dir_glob") or "*")
         artifact_globs = _normalize_globs(job.get("artifact_globs"))
 
-        links = _fetch_links(index_url, job.get("index_html_file"))
+        links = _fetch_links(index_url, job.get("index_html_file"), job.get("env"))
         selected_name, selected_url = _select_newest_dir(links, index_url, dir_glob)
         if not selected_name:
             raise ValueError(
@@ -94,14 +95,23 @@ class _LinkParser(HTMLParser):
                 return
 
 
-def _fetch_links(url: str, index_html_file: Optional[str] = None) -> List[str]:
+def _fetch_links(
+    url: str,
+    index_html_file: Optional[str] = None,
+    env: Optional[Dict[str, Any]] = None,
+) -> List[str]:
     if index_html_file:
         with open(index_html_file, "r", encoding="utf-8") as handle:
             body = handle.read()
     else:
         request = urllib.request.Request(url, headers={"User-Agent": "wyrmcache"})
-        with urllib.request.urlopen(request, timeout=30) as response:
-            body = response.read().decode("utf-8", errors="replace")
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                body = response.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            if exc.code != 403:
+                raise
+            body = _fetch_index_with_wget(url, env)
     parser = _LinkParser()
     parser.feed(body)
     return parser.links
@@ -159,6 +169,20 @@ def _normalize_globs(value: Any) -> List[str]:
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise ValueError("artifact_globs must be a string or list of strings")
     return value
+
+
+def _fetch_index_with_wget(url: str, env: Optional[Dict[str, Any]]) -> str:
+    cmd = ["wget", "--no-verbose", "-O", "-", url]
+    result = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or "wget failed to fetch html index")
+    return result.stdout
 
 
 def _wget_directory(
