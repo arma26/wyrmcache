@@ -6,6 +6,7 @@ A download archiver with plugin support and version retention.
 
 - Optional (recommended if you use mise): `mise install`
 - Install dependencies (requires network): `uv sync`
+- Install optional OpenTelemetry deps only when needed: `uv sync --extra otel`
 - Create a config file (required for any run):
   - `cp config.example.yaml config.yaml`
   - Edit `config.yaml` to define globals, workspaces, and jobs.
@@ -17,6 +18,9 @@ A download archiver with plugin support and version retention.
 ```bash
 # Run with your main config file
 uv run python -m src --config config.yaml
+
+# Run with OpenTelemetry instrumentation enabled
+uv run opentelemetry-instrument python -m src --config config.yaml
 
 # Run with a custom config file
 uv run python -m src --config /path/to/config.yaml
@@ -154,6 +158,29 @@ plugin_config:
 ```
 
 Defaults are merged as: wildcard (`*`) then plugin-specific, then job values.
+
+## OpenTelemetry (optional)
+
+OTel is fully optional at install and runtime.
+
+- Install only if needed: `uv sync --extra otel`
+- Keep regular installs lean: `uv sync` (no OTel dependencies)
+- Enable in config:
+
+```yaml
+otel:
+  enabled: true
+  service_name: wyrmcache
+  instrument_logging: true
+```
+
+- Run with the OTel launcher:
+  - `uv run opentelemetry-instrument python -m src --config config.yaml`
+
+When enabled, Wyrmcache emits spans for the full run, each workspace, and each job.
+If `otel.enabled: true` but optional deps are missing, the app logs a warning and continues.
+
+See [docs/OTEL.md](docs/OTEL.md) for full setup and troubleshooting.
 
 ## File handling and protections
 

@@ -12,6 +12,10 @@ notifications:
     handler: apprise
     urls:
       - pover://personal@token
+otel:
+  enabled: false
+  service_name: wyrmcache
+  instrument_logging: true
 workspaces:
   - name: ember-lark
     env:

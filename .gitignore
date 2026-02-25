@@ -12,3 +12,4 @@ __py*
 *.egg-info/
 .worktrees/
 config/
+.uv-cache

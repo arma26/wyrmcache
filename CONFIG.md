@@ -25,6 +25,7 @@ Optional keys:
 - `env` (optional): global environment variables.
 - `notifications` (optional): list of named notification handlers.
 - `plugin_config` (optional): mapping of plugin names to default fields applied to jobs.
+- `otel` (optional): OpenTelemetry runtime settings.
 
 Example (offline, copy/paste ready):
 
@@ -46,6 +47,10 @@ plugin_config:
 notifications:
   - name: stdout_notify
     handler: stdout
+otel:
+  enabled: false
+  service_name: wyrmcache
+  instrument_logging: true
 workspaces:
   - name: demo
     job_defaults:
@@ -65,6 +70,16 @@ workspaces:
 - `*` applies to all plugins.
 - Plugin-specific entries override `*` defaults.
 - Job-level fields still win over `plugin_config` defaults.
+
+`otel` behavior:
+
+- `enabled` (default `false`): turn instrumentation on/off.
+- `service_name` (optional string): used for `OTEL_SERVICE_NAME` when not already set in env.
+- `instrument_logging` (default `true`): enables Python logging auto-instrumentation.
+
+OTel dependencies are optional and must be installed explicitly:
+`uv sync --extra otel`.
+See `docs/OTEL.md` for run commands, exporter env setup, and troubleshooting.
 
 ```yaml
 workspace_root: ./downloads

@@ -17,6 +17,7 @@ from .notifications import (
     build_notification_sender,
     normalize_named_notifications,
 )
+from .otel import init_otel, mark_span_error, normalize_otel_config, start_span
 from .plugins import register_plugins
 
 
@@ -50,6 +51,9 @@ def load_config_file(path: str) -> Dict[str, Any]:
     temp_dir = _interpolate_config(data["temp_dir"], base_env)
     notifications = normalize_named_notifications(data.get("notifications"))
     plugin_config = _normalize_plugin_config(data.get("plugin_config"))
+    otel_config = normalize_otel_config(
+        _interpolate_config(data.get("otel"), base_env)
+    )
 
     workspaces = []
     for index, workspace in enumerate(data["workspaces"]):
@@ -71,6 +75,7 @@ def load_config_file(path: str) -> Dict[str, Any]:
         "env": global_env,
         "notifications": notifications,
         "plugin_config": plugin_config,
+        "otel": otel_config,
         "workspaces": workspaces,
     }
 
@@ -395,11 +400,23 @@ def main(argv: list[str] | None = None) -> int:
         print(_colorize(str(exc), "red"), file=sys.stderr)
         return 2
 
+    tracer = init_otel(config.get("otel", {}))
+
     exit_code = 0
-    for workspace in config["workspaces"]:
-        code = _run_workspace(workspace, config, args)
-        if code > exit_code:
-            exit_code = code
+    with start_span(
+        tracer,
+        "wyrmcache.run",
+        {
+            "config.path": args.config,
+            "workspace.count": len(config["workspaces"]),
+        },
+    ) as run_span:
+        for workspace in config["workspaces"]:
+            code = _run_workspace(workspace, config, args, tracer)
+            if code > exit_code:
+                exit_code = code
+        if run_span is not None:
+            run_span.set_attribute("run.exit_code", exit_code)
     return exit_code
 
 
@@ -407,9 +424,38 @@ def _run_workspace(
     workspace: Dict[str, Any],
     config: Dict[str, Any],
     args: argparse.Namespace,
+    tracer: Any | None = None,
 ) -> int:
     workspace_name = workspace.get("name", "workspace")
     print(f"Workspace: {workspace_name}", file=sys.stderr)
+    with start_span(
+        tracer,
+        "wyrmcache.workspace",
+        {"workspace.name": workspace_name},
+    ) as workspace_span:
+        try:
+            return _run_workspace_inner(
+                workspace,
+                config,
+                args,
+                workspace_name,
+                tracer,
+                workspace_span,
+            )
+        except Exception as exc:
+            if workspace_span is not None:
+                mark_span_error(workspace_span, exc)
+            raise
+
+
+def _run_workspace_inner(
+    workspace: Dict[str, Any],
+    config: Dict[str, Any],
+    args: argparse.Namespace,
+    workspace_name: str,
+    tracer: Any | None,
+    workspace_span: Any,
+) -> int:
 
     workspace_root = config.get("workspace_root")
     if not workspace_root:
@@ -544,58 +590,73 @@ def _run_workspace(
             print(_colorize(f"Job missing plugin: {name}", "red"), file=sys.stderr)
             errors += 1
             continue
-        try:
-            plugin = registry.get(plugin_name)
-            result = run_job(plugin, job_config, state, run_stage_dir)
-            message = result.message
-            if result.updated:
-                message = _colorize(message, "green")
-            elif result.skipped:
-                message = _colorize(message, "yellow")
-            print(
-                f"{name.ljust(name_width)} "
-                f"{plugin_name.ljust(plugin_width)} "
-                f"{'ok'.ljust(status_width)} "
-                f"{str(result.updated).ljust(updated_width)} "
-                f"{message}"
-            )
-            _print_job_logs(
-                args.debug_job_logs,
-                "ok",
-                job_config.get("stdout_log_path"),
-                job_config.get("stderr_log_path"),
-            )
-            total_changed += result.changed
-            total_skipped += result.skipped
-            state.save()
-            notification_queue.enqueue(job_config, result=result, error=None)
-        except Exception as exc:
-            error_text = _colorize(str(exc), "red")
-            print(
-                f"{name.ljust(name_width)} "
-                f"{(plugin_name or '').ljust(plugin_width)} "
-                f"{'error'.ljust(status_width)} "
-                f"{'False'.ljust(updated_width)} "
-                f"{error_text}",
-                file=sys.stderr,
-            )
-            if job.get("frequency") or job.get("frequency_on_failure"):
-                job_key = job_key_for_config(job_config)
-                plugin_state = state.get_plugin_state(plugin_name)
-                plugin_state.setdefault("last_status", {})[job_key] = "error"
-                plugin_state.setdefault("last_run", {})[job_key] = time.time()
-            with open(error_log_path, "a", encoding="utf-8") as handle:
-                handle.write(
-                    f"job={name} plugin={plugin_name} status=error error={exc}\n"
+        with start_span(
+            tracer,
+            "wyrmcache.job",
+            {
+                "workspace.name": workspace_name,
+                "job.name": name,
+                "job.plugin": plugin_name,
+            },
+        ) as job_span:
+            try:
+                plugin = registry.get(plugin_name)
+                result = run_job(plugin, job_config, state, run_stage_dir)
+                message = result.message
+                if result.updated:
+                    message = _colorize(message, "green")
+                elif result.skipped:
+                    message = _colorize(message, "yellow")
+                print(
+                    f"{name.ljust(name_width)} "
+                    f"{plugin_name.ljust(plugin_width)} "
+                    f"{'ok'.ljust(status_width)} "
+                    f"{str(result.updated).ljust(updated_width)} "
+                    f"{message}"
                 )
-            _print_job_logs(
-                args.debug_job_logs,
-                "error",
-                job_config.get("stdout_log_path"),
-                job_config.get("stderr_log_path"),
-            )
-            notification_queue.enqueue(job_config, result=None, error=exc)
-            errors += 1
+                _print_job_logs(
+                    args.debug_job_logs,
+                    "ok",
+                    job_config.get("stdout_log_path"),
+                    job_config.get("stderr_log_path"),
+                )
+                total_changed += result.changed
+                total_skipped += result.skipped
+                state.save()
+                notification_queue.enqueue(job_config, result=result, error=None)
+                if job_span is not None:
+                    job_span.set_attribute("job.updated", result.updated)
+                    job_span.set_attribute("job.skipped", result.skipped)
+                    job_span.set_attribute("job.changed", result.changed)
+            except Exception as exc:
+                if job_span is not None:
+                    mark_span_error(job_span, exc)
+                error_text = _colorize(str(exc), "red")
+                print(
+                    f"{name.ljust(name_width)} "
+                    f"{(plugin_name or '').ljust(plugin_width)} "
+                    f"{'error'.ljust(status_width)} "
+                    f"{'False'.ljust(updated_width)} "
+                    f"{error_text}",
+                    file=sys.stderr,
+                )
+                if job.get("frequency") or job.get("frequency_on_failure"):
+                    job_key = job_key_for_config(job_config)
+                    plugin_state = state.get_plugin_state(plugin_name)
+                    plugin_state.setdefault("last_status", {})[job_key] = "error"
+                    plugin_state.setdefault("last_run", {})[job_key] = time.time()
+                with open(error_log_path, "a", encoding="utf-8") as handle:
+                    handle.write(
+                        f"job={name} plugin={plugin_name} status=error error={exc}\n"
+                    )
+                _print_job_logs(
+                    args.debug_job_logs,
+                    "error",
+                    job_config.get("stdout_log_path"),
+                    job_config.get("stderr_log_path"),
+                )
+                notification_queue.enqueue(job_config, result=None, error=exc)
+                errors += 1
 
     summary_parts = [
         "Summary:",
@@ -613,10 +674,14 @@ def _run_workspace(
 
     try:
         if errors:
+            if workspace_span is not None:
+                workspace_span.set_attribute("workspace.exit_code", 1)
             return 1
 
         if total_changed == 0:
             print("No resources updated; skipping promotion.")
+            if workspace_span is not None:
+                workspace_span.set_attribute("workspace.exit_code", 0)
             return 0
 
         latest_epoch_dir = _latest_epoch_dir(workspace_base)
@@ -627,14 +692,23 @@ def _run_workspace(
         )
         if not should_promote:
             print("No artifact changes; skipping promotion.")
+            if workspace_span is not None:
+                workspace_span.set_attribute("workspace.exit_code", 0)
             return 0
 
         run_epoch = _next_epoch_dir(workspace_base)
         target_epoch_dir = os.path.join(workspace_base, run_epoch)
         _promote_workspace(run_stage_dir, target_epoch_dir)
         print(f"Promoted workspace epoch: {target_epoch_dir}")
+        if workspace_span is not None:
+            workspace_span.set_attribute("workspace.exit_code", 0)
+            workspace_span.set_attribute("workspace.promoted", True)
         return 0
     finally:
+        if workspace_span is not None:
+            workspace_span.set_attribute("workspace.errors", errors)
+            workspace_span.set_attribute("workspace.downloaded", total_changed)
+            workspace_span.set_attribute("workspace.skipped", total_skipped)
         shutil.rmtree(run_stage_dir, ignore_errors=True)
 
 

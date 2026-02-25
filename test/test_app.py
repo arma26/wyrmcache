@@ -21,6 +21,7 @@ def _write_config_file(
     workspace_env_yaml: str | None = None,
     notifications_yaml: str | None = None,
     plugin_config_yaml: str | None = None,
+    otel_yaml: str | None = None,
     workspace_extra_yaml: str | None = None,
 ) -> str:
     path = os.path.join(root, "config.yaml")
@@ -38,6 +39,8 @@ def _write_config_file(
             handle.write(notifications_yaml)
         if plugin_config_yaml:
             handle.write(plugin_config_yaml)
+        if otel_yaml:
+            handle.write(otel_yaml)
         handle.write("workspaces:\n")
         handle.write(f"  - name: {name}\n")
         if workspace_env_yaml:
@@ -57,6 +60,26 @@ class TestLoadConfigFile(LoggedTestCase):
 
         self.assertEqual(data["workspace_root"], os.path.join(tmp, "downloads"))
         self.assertEqual(data["workspaces"][0]["name"], WORKSPACE_NAME)
+        self.assertFalse(data["otel"]["enabled"])
+        self.assertTrue(data["otel"]["instrument_logging"])
+        self.assertIsNone(data["otel"]["service_name"])
+
+    def test_load_config_otel_enabled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                otel_yaml=(
+                    "otel:\n"
+                    "  enabled: true\n"
+                    "  service_name: wyrmcache-dev\n"
+                    "  instrument_logging: false\n"
+                ),
+            )
+            data = load_config_file(config_path)
+
+        self.assertTrue(data["otel"]["enabled"])
+        self.assertEqual(data["otel"]["service_name"], "wyrmcache-dev")
+        self.assertFalse(data["otel"]["instrument_logging"])
 
     def test_load_config_interpolates_env_vars(self):
         """Interpolates environment variables in config values."""
@@ -181,6 +204,15 @@ class TestLoadConfigFile(LoggedTestCase):
                     "plugin_config:\n"
                     "  curl: invalid\n"
                 ),
+            )
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
+
+    def test_load_config_rejects_invalid_otel(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                otel_yaml="otel: invalid\n",
             )
             with self.assertRaises(ValueError):
                 load_config_file(config_path)
