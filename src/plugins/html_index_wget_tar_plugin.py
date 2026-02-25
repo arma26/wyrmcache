@@ -1,0 +1,215 @@
+import fnmatch
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import urllib.parse
+import urllib.request
+from html.parser import HTMLParser
+from typing import Any, Dict, List, Optional, Tuple
+
+from ..core import Plugin, RemoteResource, ResourceListing
+
+
+class HtmlIndexWgetTarPlugin(Plugin):
+    name = "html_index_wget_tar"
+
+    def list_resources(
+        self, job: Dict[str, Any], local_state: Dict[str, Any]
+    ) -> ResourceListing:
+        index_url = job.get("url")
+        if not index_url:
+            raise ValueError("html_index_wget_tar plugin requires 'url'")
+
+        dest = job.get("dest") or f"{job.get('name', self.name)}.tar"
+        if os.path.isabs(dest):
+            raise ValueError("html_index_wget_tar plugin dest must be a relative path")
+
+        dir_glob = str(job.get("dir_glob") or "*")
+        artifact_globs = _normalize_globs(job.get("artifact_globs"))
+
+        links = _fetch_links(index_url)
+        selected_name, selected_url = _select_newest_dir(links, index_url, dir_glob)
+        if not selected_name:
+            raise ValueError(
+                f"No directory links matched dir_glob '{dir_glob}' at {index_url}"
+            )
+
+        versions = local_state.get("versions", {})
+        job_name = job.get("name", self.name)
+        resource_key = f"{job_name}:{index_url}:{dir_glob}:{dest}"
+        local_version = versions.get(resource_key)
+        remote_version = hashlib.md5(selected_name.encode("utf-8")).hexdigest()
+
+        return ResourceListing(
+            resources=[
+                RemoteResource(
+                    key=resource_key,
+                    relative_path=dest,
+                    remote_version=remote_version,
+                    local_version=local_version,
+                    meta={
+                        "selected_url": selected_url,
+                        "artifact_globs": artifact_globs,
+                        "env": job.get("env"),
+                    },
+                )
+            ]
+        )
+
+    def fetch(self, resource: RemoteResource, temp_path: str) -> None:
+        selected_url = resource.meta["selected_url"]
+        artifact_globs = resource.meta.get("artifact_globs") or []
+        env = resource.meta.get("env")
+
+        staging_root = tempfile.mkdtemp(prefix=".html-index-wget-")
+        try:
+            _wget_directory(selected_url, staging_root, artifact_globs, env)
+            files = _collect_files(staging_root, artifact_globs)
+            if not files:
+                raise RuntimeError("No artifacts downloaded for selected directory")
+            _write_tar(temp_path, staging_root, files)
+        finally:
+            shutil.rmtree(staging_root, ignore_errors=True)
+
+    def format_error(self, exc: Exception) -> str:
+        return f"html_index_wget_tar plugin error: {exc}"
+
+
+class _LinkParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.links: List[str] = []
+
+    def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+        if tag.lower() != "a":
+            return
+        for key, value in attrs:
+            if key.lower() == "href" and value:
+                self.links.append(value)
+                return
+
+
+def _fetch_links(url: str) -> List[str]:
+    request = urllib.request.Request(url, headers={"User-Agent": "wyrmcache"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        body = response.read().decode("utf-8", errors="replace")
+    parser = _LinkParser()
+    parser.feed(body)
+    return parser.links
+
+
+def _select_newest_dir(
+    links: List[str], base_url: str, dir_glob: str
+) -> Tuple[Optional[str], Optional[str]]:
+    candidates: List[Tuple[Tuple[int, ...], str, str]] = []
+    for href in links:
+        parsed = urllib.parse.urlparse(href)
+        path = parsed.path or href
+        name = path.rstrip("/").split("/")[-1]
+        if not href.endswith("/") and not path.endswith("/"):
+            continue
+        if not fnmatch.fnmatch(name, dir_glob):
+            continue
+        version = _extract_date_key(name)
+        if version is None:
+            continue
+        absolute = urllib.parse.urljoin(base_url, href)
+        if not absolute.endswith("/"):
+            absolute += "/"
+        candidates.append((version, name, absolute))
+    if not candidates:
+        return None, None
+    candidates.sort(key=lambda item: item[0])
+    _, newest_name, newest_url = candidates[-1]
+    return newest_name, newest_url
+
+
+def _extract_date_key(value: str) -> Optional[Tuple[int, ...]]:
+    patterns = [
+        re.compile(r"(\d{4})[-_]?(\d{2})[-_]?(\d{2})[-_]?(\d{2})?[-_]?(\d{2})?[-_]?(\d{2})?"),
+    ]
+    for pattern in patterns:
+        match = pattern.search(value)
+        if not match:
+            continue
+        year = int(match.group(1))
+        month = int(match.group(2))
+        day = int(match.group(3))
+        hour = int(match.group(4) or 0)
+        minute = int(match.group(5) or 0)
+        second = int(match.group(6) or 0)
+        return (year, month, day, hour, minute, second)
+    return None
+
+
+def _normalize_globs(value: Any) -> List[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value]
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ValueError("artifact_globs must be a string or list of strings")
+    return value
+
+
+def _wget_directory(
+    url: str,
+    output_dir: str,
+    artifact_globs: List[str],
+    env: Optional[Dict[str, Any]],
+) -> None:
+    cmd = [
+        "wget",
+        "--no-verbose",
+        "--recursive",
+        "--no-parent",
+        "--no-host-directories",
+        "-P",
+        output_dir,
+    ]
+    if artifact_globs:
+        cmd.extend(["--accept", ",".join(artifact_globs)])
+    cmd.append(url)
+    result = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or "wget failed")
+
+
+def _collect_files(root: str, artifact_globs: List[str]) -> List[str]:
+    files: List[str] = []
+    for dirpath, _, filenames in os.walk(root):
+        for filename in filenames:
+            path = os.path.join(dirpath, filename)
+            rel = os.path.relpath(path, root)
+            if _skip_wget_artifact(rel):
+                continue
+            if artifact_globs and not _matches_globs(rel, artifact_globs):
+                continue
+            files.append(rel)
+    files.sort()
+    return files
+
+
+def _skip_wget_artifact(path: str) -> bool:
+    basename = os.path.basename(path)
+    return basename.startswith("index.html")
+
+
+def _matches_globs(path: str, globs: List[str]) -> bool:
+    return any(fnmatch.fnmatch(path, pattern) for pattern in globs)
+
+
+def _write_tar(dest_path: str, root: str, files: List[str]) -> None:
+    with tarfile.open(dest_path, "w") as archive:
+        for rel in files:
+            archive.add(os.path.join(root, rel), arcname=rel)

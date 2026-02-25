@@ -1,0 +1,164 @@
+import os
+import tarfile
+import tempfile
+import unittest
+from unittest import mock
+
+from src.core import StateStore, run_job
+from src.plugins.html_index_wget_tar_plugin import HtmlIndexWgetTarPlugin
+from test.test_base import LoggedTestCase
+
+
+class _FakeResponse:
+    def __init__(self, body: bytes, status: int = 200):
+        self._body = body
+        self.status = status
+        self.headers = {}
+
+    def read(self, _size: int = -1) -> bytes:
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+def _find_download(root: str, relative_path: str) -> str:
+    direct = os.path.join(root, relative_path)
+    if os.path.exists(direct):
+        return direct
+    for dirpath, _, filenames in os.walk(root):
+        if os.path.basename(relative_path) in filenames:
+            return os.path.join(dirpath, os.path.basename(relative_path))
+    return direct
+
+
+class TestHtmlIndexWgetTarPlugin(LoggedTestCase):
+    def test_selects_newest_matching_dir(self):
+        plugin = HtmlIndexWgetTarPlugin()
+        job = {
+            "plugin": "html_index_wget_tar",
+            "url": "https://example.com/packages/",
+            "dir_glob": "app-a-*",
+            "dest": "bundles/app-a.tar",
+        }
+
+        index_html = (
+            "<html><body>"
+            '<a href="app-a-2024-01-04/">app-a-2024-01-04/</a>'
+            '<a href="app-b-2025-03-01/">app-b-2025-03-01/</a>'
+            '<a href="app-a-2025-02-10/">app-a-2025-02-10/</a>'
+            "</body></html>"
+        ).encode("utf-8")
+
+        def _urlopen(req, timeout=30):
+            _ = timeout
+            return _FakeResponse(index_html)
+
+        commands = []
+
+        def _run(cmd, capture_output, text, check, env):
+            _ = capture_output, text, check, env
+            commands.append(cmd)
+            out_dir = cmd[cmd.index("-P") + 1]
+            os.makedirs(os.path.join(out_dir, "release"), exist_ok=True)
+            with open(os.path.join(out_dir, "release", "app-a.bin"), "wb") as handle:
+                handle.write(b"data")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("urllib.request.urlopen", side_effect=_urlopen), mock.patch(
+                "subprocess.run", side_effect=_run
+            ):
+                result = run_job(plugin, job, state, downloads)
+
+            tar_path = _find_download(downloads, "bundles/app-a.tar")
+            self.assertTrue(result.updated)
+            self.assertTrue(os.path.exists(tar_path))
+            with tarfile.open(tar_path, "r:") as archive:
+                self.assertEqual(archive.getnames(), ["release/app-a.bin"])
+            self.assertTrue(commands)
+            self.assertTrue(commands[0][-1].endswith("/app-a-2025-02-10/"))
+
+    def test_artifact_globs_passed_to_wget_and_tar(self):
+        plugin = HtmlIndexWgetTarPlugin()
+        job = {
+            "plugin": "html_index_wget_tar",
+            "url": "https://example.com/packages/",
+            "dir_glob": "tool-*",
+            "artifact_globs": ["*.deb", "*.rpm"],
+            "dest": "bundles/tool.tar",
+        }
+
+        index_html = (
+            "<html><body>"
+            '<a href="tool-2025-01-05/">tool-2025-01-05/</a>'
+            "</body></html>"
+        ).encode("utf-8")
+
+        def _urlopen(req, timeout=30):
+            _ = req, timeout
+            return _FakeResponse(index_html)
+
+        commands = []
+
+        def _run(cmd, capture_output, text, check, env):
+            _ = capture_output, text, check, env
+            commands.append(cmd)
+            out_dir = cmd[cmd.index("-P") + 1]
+            os.makedirs(os.path.join(out_dir, "pkg"), exist_ok=True)
+            with open(os.path.join(out_dir, "pkg", "a.deb"), "wb") as handle:
+                handle.write(b"a")
+            with open(os.path.join(out_dir, "pkg", "b.rpm"), "wb") as handle:
+                handle.write(b"b")
+            with open(os.path.join(out_dir, "pkg", "c.txt"), "wb") as handle:
+                handle.write(b"c")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("urllib.request.urlopen", side_effect=_urlopen), mock.patch(
+                "subprocess.run", side_effect=_run
+            ):
+                result = run_job(plugin, job, state, downloads)
+
+            tar_path = _find_download(downloads, "bundles/tool.tar")
+            self.assertTrue(result.updated)
+            self.assertIn("--accept", commands[0])
+            self.assertIn("*.deb,*.rpm", commands[0])
+            with tarfile.open(tar_path, "r:") as archive:
+                self.assertEqual(sorted(archive.getnames()), ["pkg/a.deb", "pkg/b.rpm"])
+
+    def test_errors_when_dir_glob_matches_nothing(self):
+        plugin = HtmlIndexWgetTarPlugin()
+        job = {
+            "plugin": "html_index_wget_tar",
+            "url": "https://example.com/packages/",
+            "dir_glob": "missing-*",
+            "dest": "bundles/missing.tar",
+        }
+        index_html = (
+            "<html><body>"
+            '<a href="other-2025-01-05/">other-2025-01-05/</a>'
+            "</body></html>"
+        ).encode("utf-8")
+
+        def _urlopen(req, timeout=30):
+            _ = req, timeout
+            return _FakeResponse(index_html)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("urllib.request.urlopen", side_effect=_urlopen):
+                with self.assertRaises(RuntimeError):
+                    run_job(plugin, job, state, downloads)
+
+
+if __name__ == "__main__":
+    unittest.main()
