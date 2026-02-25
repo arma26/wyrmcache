@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from src.app import load_config_file, normalize_config
+from src.app import _print_job_logs, load_config_file, normalize_config
 from src.app import main as app_main
 from src.core import Plugin, PluginResult, ResourceListing
 from test.test_base import LoggedTestCase
@@ -558,6 +558,36 @@ class TestVersioningValidation(LoggedTestCase):
 
             with self.assertRaises(ValueError):
                 load_config_file(config_path)
+
+
+class TestDebugJobLogs(LoggedTestCase):
+    def test_prints_logs_in_always_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stdout_path = os.path.join(tmp, "stdout.log")
+            stderr_path = os.path.join(tmp, "stderr.log")
+            with open(stdout_path, "w", encoding="utf-8") as handle:
+                handle.write("hello stdout\n")
+            with open(stderr_path, "w", encoding="utf-8") as handle:
+                handle.write("hello stderr\n")
+
+            with mock.patch("sys.stderr") as mocked_stderr:
+                _print_job_logs("always", "ok", stdout_path, stderr_path)
+
+            output = "".join(call.args[0] for call in mocked_stderr.write.call_args_list)
+            self.assertIn("hello stdout", output)
+            self.assertIn("hello stderr", output)
+
+    def test_skips_logs_for_ok_when_on_error_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stdout_path = os.path.join(tmp, "stdout.log")
+            with open(stdout_path, "w", encoding="utf-8") as handle:
+                handle.write("hello stdout\n")
+
+            with mock.patch("sys.stderr") as mocked_stderr:
+                _print_job_logs("on-error", "ok", stdout_path, None)
+
+            output = "".join(call.args[0] for call in mocked_stderr.write.call_args_list)
+            self.assertEqual(output, "")
 
 
 if __name__ == "__main__":

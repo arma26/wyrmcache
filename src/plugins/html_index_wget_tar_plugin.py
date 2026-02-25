@@ -12,7 +12,7 @@ import urllib.request
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Tuple
 
-from ..core import Plugin, RemoteResource, ResourceListing
+from ..core import Plugin, RemoteResource, ResourceListing, _append_log
 
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -44,6 +44,8 @@ class HtmlIndexWgetTarPlugin(Plugin):
             job.get("index_html_file"),
             job.get("env"),
             user_agent,
+            job.get("stdout_log_path"),
+            job.get("stderr_log_path"),
         )
         selected_name, selected_url = _select_newest_dir(links, index_url, dir_glob)
         if not selected_name:
@@ -70,6 +72,8 @@ class HtmlIndexWgetTarPlugin(Plugin):
                         "artifact_globs": artifact_globs,
                         "env": job.get("env"),
                         "user_agent": user_agent,
+                        "stdout_log_path": job.get("stdout_log_path"),
+                        "stderr_log_path": job.get("stderr_log_path"),
                     },
                 )
             ]
@@ -80,10 +84,20 @@ class HtmlIndexWgetTarPlugin(Plugin):
         artifact_globs = resource.meta.get("artifact_globs") or []
         env = resource.meta.get("env")
         user_agent = str(resource.meta.get("user_agent") or DEFAULT_USER_AGENT)
+        stdout_log_path = resource.meta.get("stdout_log_path")
+        stderr_log_path = resource.meta.get("stderr_log_path")
 
         staging_root = tempfile.mkdtemp(prefix=".html-index-wget-")
         try:
-            _wget_directory(selected_url, staging_root, artifact_globs, env, user_agent)
+            _wget_directory(
+                selected_url,
+                staging_root,
+                artifact_globs,
+                env,
+                user_agent,
+                stdout_log_path,
+                stderr_log_path,
+            )
             files = _collect_files(staging_root, artifact_globs)
             if not files:
                 raise RuntimeError("No artifacts downloaded for selected directory")
@@ -114,19 +128,27 @@ def _fetch_links(
     index_html_file: Optional[str] = None,
     env: Optional[Dict[str, Any]] = None,
     user_agent: str = DEFAULT_USER_AGENT,
+    stdout_log_path: Optional[str] = None,
+    stderr_log_path: Optional[str] = None,
 ) -> List[str]:
     if index_html_file:
         with open(index_html_file, "r", encoding="utf-8") as handle:
             body = handle.read()
     else:
-        request = urllib.request.Request(url, headers={"User-Agent": "wyrmcache"})
+        request = urllib.request.Request(url, headers={"User-Agent": user_agent})
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
                 body = response.read().decode("utf-8", errors="replace")
         except urllib.error.HTTPError as exc:
             if exc.code != 403:
                 raise
-            body = _fetch_index_with_curl(url, env, user_agent)
+            body = _fetch_index_with_curl(
+                url,
+                env,
+                user_agent,
+                stdout_log_path,
+                stderr_log_path,
+            )
     parser = _LinkParser()
     parser.feed(body)
     return parser.links
@@ -186,7 +208,13 @@ def _normalize_globs(value: Any) -> List[str]:
     return value
 
 
-def _fetch_index_with_curl(url: str, env: Optional[Dict[str, Any]], user_agent: str) -> str:
+def _fetch_index_with_curl(
+    url: str,
+    env: Optional[Dict[str, Any]],
+    user_agent: str,
+    stdout_log_path: Optional[str],
+    stderr_log_path: Optional[str],
+) -> str:
     cmd = ["curl", "-fsSL", "-A", user_agent, url]
     result = subprocess.run(
         cmd,
@@ -195,6 +223,8 @@ def _fetch_index_with_curl(url: str, env: Optional[Dict[str, Any]], user_agent: 
         check=False,
         env=_subprocess_env(env),
     )
+    _append_log(stdout_log_path, result.stdout)
+    _append_log(stderr_log_path, result.stderr)
     if result.returncode != 0:
         if "403" in (result.stderr or ""):
             raise RuntimeError(
@@ -210,6 +240,8 @@ def _wget_directory(
     artifact_globs: List[str],
     env: Optional[Dict[str, Any]],
     user_agent: str,
+    stdout_log_path: Optional[str],
+    stderr_log_path: Optional[str],
 ) -> None:
     wget_bin = _resolve_wget_binary()
     cmd = [
@@ -233,6 +265,8 @@ def _wget_directory(
         check=False,
         env=_subprocess_env(env),
     )
+    _append_log(stdout_log_path, result.stdout)
+    _append_log(stderr_log_path, result.stderr)
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip() or "wget failed")
 

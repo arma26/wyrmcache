@@ -339,6 +339,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Remove a manual lockfile and exit without running jobs",
     )
+    parser.add_argument(
+        "--debug-job-logs",
+        choices=["off", "on-error", "always"],
+        default="off",
+        help="Print job stdout/stderr logs to stderr",
+    )
     args = parser.parse_args(argv)
 
     if args.lock and args.unlock:
@@ -515,6 +521,12 @@ def _run_workspace(
                 f"{str(result.updated).ljust(updated_width)} "
                 f"{message}"
             )
+            _print_job_logs(
+                args.debug_job_logs,
+                "ok",
+                job_config.get("stdout_log_path"),
+                job_config.get("stderr_log_path"),
+            )
             total_changed += result.changed
             total_skipped += result.skipped
             state.save()
@@ -538,6 +550,12 @@ def _run_workspace(
                 handle.write(
                     f"job={name} plugin={plugin_name} status=error error={exc}\n"
                 )
+            _print_job_logs(
+                args.debug_job_logs,
+                "error",
+                job_config.get("stdout_log_path"),
+                job_config.get("stderr_log_path"),
+            )
             notification_queue.enqueue(job_config, result=None, error=exc)
             errors += 1
 
@@ -634,6 +652,39 @@ def _md5sum(path: str) -> str:
         for chunk in iter(lambda: handle.read(1024 * 64), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _print_job_logs(
+    mode: str,
+    status: str,
+    stdout_log_path: Any,
+    stderr_log_path: Any,
+) -> None:
+    if mode == "off":
+        return
+    if mode == "on-error" and status != "error":
+        return
+    paths = [
+        ("stdout", stdout_log_path),
+        ("stderr", stderr_log_path),
+    ]
+    for label, path in paths:
+        if not path:
+            continue
+        print(f"--- job {label} log: {path}", file=sys.stderr)
+        if not os.path.exists(path):
+            print("(missing)", file=sys.stderr)
+            continue
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                content = handle.read().rstrip()
+        except OSError as exc:
+            print(f"(failed to read: {exc})", file=sys.stderr)
+            continue
+        if content:
+            print(content, file=sys.stderr)
+        else:
+            print("(empty)", file=sys.stderr)
 
 
 def _promote_workspace(staged_root: str, target_root: str) -> None:
