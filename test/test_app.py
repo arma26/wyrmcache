@@ -515,6 +515,40 @@ class TestWorkspaceArtifacts(LoggedTestCase):
             self.assertEqual(second_code, 0)
             self.assertFalse(os.path.exists(os.path.join(tmp, "tmp", WORKSPACE_NAME)))
 
+    def test_skipped_jobs_do_not_raise_artifact_mismatch_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    artifacts:\n"
+                    "      - bundles/output.tar\n"
+                ),
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: bundle\n"
+                    "        plugin: html_index_wget_tar\n"
+                    "        url: https://example.com/release/\n"
+                    "        dir_glob: release-*\n"
+                    "        dest: bundles/output.tar\n"
+                ),
+            )
+
+            with mock.patch(
+                "src.app.run_job",
+                return_value=PluginResult(
+                    updated=False, message="skipped 1 resource(s)", changed=0, skipped=1
+                ),
+            ), mock.patch(
+                "src.app.PluginRegistry.get", return_value=mock.Mock()
+            ), mock.patch(
+                "sys.stderr"
+            ), mock.patch(
+                "sys.stdout"
+            ):
+                exit_code = app_main(["--config", config_path])
+
+            self.assertEqual(exit_code, 0)
+
 
 class TestVersioningValidation(LoggedTestCase):
     def test_artifacts_conflict_with_disable_versioning(self):

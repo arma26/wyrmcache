@@ -39,6 +39,8 @@ class HtmlIndexWgetTarPlugin(Plugin):
         dir_glob = str(job.get("dir_glob") or "*")
         artifact_globs = _normalize_globs(job.get("artifact_globs"))
         user_agent = str(job.get("user_agent") or DEFAULT_USER_AGENT)
+        resolve_ip = _normalize_resolve_ip(job.get("resolve_ip"))
+        resolve_host = _resolve_host(index_url)
 
         links = _fetch_links(
             index_url,
@@ -47,6 +49,8 @@ class HtmlIndexWgetTarPlugin(Plugin):
             user_agent,
             job.get("stdout_log_path"),
             job.get("stderr_log_path"),
+            resolve_host,
+            resolve_ip,
         )
         selected_name, selected_url = _select_newest_dir(links, index_url, dir_glob)
         if not selected_name:
@@ -75,6 +79,8 @@ class HtmlIndexWgetTarPlugin(Plugin):
                         "user_agent": user_agent,
                         "stdout_log_path": job.get("stdout_log_path"),
                         "stderr_log_path": job.get("stderr_log_path"),
+                        "resolve_host": resolve_host,
+                        "resolve_ip": resolve_ip,
                     },
                 )
             ]
@@ -87,6 +93,8 @@ class HtmlIndexWgetTarPlugin(Plugin):
         user_agent = str(resource.meta.get("user_agent") or DEFAULT_USER_AGENT)
         stdout_log_path = resource.meta.get("stdout_log_path")
         stderr_log_path = resource.meta.get("stderr_log_path")
+        resolve_host = resource.meta.get("resolve_host")
+        resolve_ip = resource.meta.get("resolve_ip")
 
         staging_root = tempfile.mkdtemp(prefix=".html-index-wget-")
         try:
@@ -98,6 +106,8 @@ class HtmlIndexWgetTarPlugin(Plugin):
                 user_agent,
                 stdout_log_path,
                 stderr_log_path,
+                resolve_host,
+                resolve_ip,
             )
             files = _collect_files(staging_root, artifact_globs)
             if not files:
@@ -146,10 +156,22 @@ def _fetch_links(
     user_agent: str = DEFAULT_USER_AGENT,
     stdout_log_path: Optional[str] = None,
     stderr_log_path: Optional[str] = None,
+    resolve_host: Optional[str] = None,
+    resolve_ip: Optional[str] = None,
 ) -> List[IndexLink]:
     if index_html_file:
         with open(index_html_file, "r", encoding="utf-8") as handle:
             body = handle.read()
+    elif resolve_host and resolve_ip:
+        body = _fetch_index_with_curl(
+            url,
+            env,
+            user_agent,
+            stdout_log_path,
+            stderr_log_path,
+            resolve_host,
+            resolve_ip,
+        )
     else:
         request = urllib.request.Request(url, headers={"User-Agent": user_agent})
         try:
@@ -164,6 +186,8 @@ def _fetch_links(
                 user_agent,
                 stdout_log_path,
                 stderr_log_path,
+                resolve_host,
+                resolve_ip,
             )
     parser = _LinkParser()
     parser.feed(body)
@@ -275,8 +299,13 @@ def _fetch_index_with_curl(
     user_agent: str,
     stdout_log_path: Optional[str],
     stderr_log_path: Optional[str],
+    resolve_host: Optional[str] = None,
+    resolve_ip: Optional[str] = None,
 ) -> str:
     cmd = ["curl", "-fsSL", "-A", user_agent, url]
+    if resolve_host and resolve_ip:
+        cmd.extend(["--resolve", f"{resolve_host}:443:{resolve_ip}"])
+        cmd.extend(["--resolve", f"{resolve_host}:80:{resolve_ip}"])
     result = subprocess.run(
         cmd,
         capture_output=True,
@@ -303,6 +332,8 @@ def _wget_directory(
     user_agent: str,
     stdout_log_path: Optional[str],
     stderr_log_path: Optional[str],
+    resolve_host: Optional[str],
+    resolve_ip: Optional[str],
 ) -> None:
     wget_bin = _resolve_wget_binary()
     cmd = [
@@ -318,7 +349,16 @@ def _wget_directory(
     ]
     if artifact_globs:
         cmd.extend(["--accept", ",".join(artifact_globs)])
-    cmd.append(url)
+    target_url = url
+    if resolve_host and resolve_ip:
+        parsed = urllib.parse.urlparse(url)
+        port = f":{parsed.port}" if parsed.port else ""
+        target_url = urllib.parse.urlunparse(
+            parsed._replace(netloc=f"{resolve_ip}{port}")
+        )
+        cmd.extend(["--header", f"Host: {resolve_host}"])
+        cmd.append("--no-check-certificate")
+    cmd.append(target_url)
     result = subprocess.run(
         cmd,
         capture_output=True,
@@ -351,6 +391,20 @@ def _subprocess_env(env: Optional[Dict[str, Any]]) -> Dict[str, str]:
             continue
         merged[str(key)] = str(value)
     return merged
+
+
+def _resolve_host(url: str) -> Optional[str]:
+    host = urllib.parse.urlparse(url).hostname
+    return host or None
+
+
+def _normalize_resolve_ip(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    return text
 
 
 def _collect_files(root: str, artifact_globs: List[str]) -> List[str]:

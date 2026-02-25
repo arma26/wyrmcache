@@ -577,6 +577,10 @@ def _run_workspace(
         if errors:
             return 1
 
+        if total_changed == 0:
+            print("No resources updated; skipping promotion.")
+            return 0
+
         latest_epoch_dir = _latest_epoch_dir(workspace_base)
         should_promote = _artifacts_changed(
             run_stage_dir,

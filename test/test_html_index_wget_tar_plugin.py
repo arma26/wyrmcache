@@ -37,6 +37,53 @@ def _find_download(root: str, relative_path: str) -> str:
 
 
 class TestHtmlIndexWgetTarPlugin(LoggedTestCase):
+    def test_uses_resolve_ip_for_index_and_download(self):
+        plugin = HtmlIndexWgetTarPlugin()
+        job = {
+            "plugin": "html_index_wget_tar",
+            "url": "https://download.blender.org/release/",
+            "dir_glob": "Blender*",
+            "resolve_ip": "104.20.41.146",
+            "dest": "bundles/blender.tar",
+        }
+
+        index_html = (
+            "<html><body>"
+            '<a href="Blender4.2/">Blender4.2/</a> 22-Aug-2024 12:43 -\n'
+            "</body></html>"
+        )
+        commands = []
+
+        def _urlopen(req, timeout=30):
+            raise RuntimeError("urlopen should not run when resolve_ip is set")
+
+        def _run(cmd, capture_output, text, check, env):
+            _ = capture_output, text, check, env
+            commands.append(cmd)
+            if cmd[:2] == ["curl", "-fsSL"]:
+                self.assertIn("--resolve", cmd)
+                self.assertIn("download.blender.org:443:104.20.41.146", cmd)
+                return mock.Mock(returncode=0, stdout=index_html, stderr="")
+            out_dir = cmd[cmd.index("-P") + 1]
+            self.assertIn("--header", cmd)
+            self.assertIn("Host: download.blender.org", cmd)
+            self.assertIn("--no-check-certificate", cmd)
+            self.assertTrue(cmd[-1].startswith("https://104.20.41.146/"))
+            os.makedirs(os.path.join(out_dir, "pkg"), exist_ok=True)
+            with open(os.path.join(out_dir, "pkg", "blender-4.2.tar.xz"), "wb") as handle:
+                handle.write(b"data")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("urllib.request.urlopen", side_effect=_urlopen), mock.patch(
+                "subprocess.run", side_effect=_run
+            ):
+                result = run_job(plugin, job, state, downloads)
+            self.assertTrue(result.updated)
+            self.assertEqual(len(commands), 2)
+
     def test_selects_newest_matching_dir_by_modified_timestamp(self):
         plugin = HtmlIndexWgetTarPlugin()
         job = {
