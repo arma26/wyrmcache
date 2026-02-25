@@ -14,6 +14,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from ..core import Plugin, RemoteResource, ResourceListing
 
+DEFAULT_USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/127.0.0.0 Safari/537.36"
+)
+
 
 class HtmlIndexWgetTarPlugin(Plugin):
     name = "html_index_wget_tar"
@@ -31,8 +37,14 @@ class HtmlIndexWgetTarPlugin(Plugin):
 
         dir_glob = str(job.get("dir_glob") or "*")
         artifact_globs = _normalize_globs(job.get("artifact_globs"))
+        user_agent = str(job.get("user_agent") or DEFAULT_USER_AGENT)
 
-        links = _fetch_links(index_url, job.get("index_html_file"), job.get("env"))
+        links = _fetch_links(
+            index_url,
+            job.get("index_html_file"),
+            job.get("env"),
+            user_agent,
+        )
         selected_name, selected_url = _select_newest_dir(links, index_url, dir_glob)
         if not selected_name:
             raise ValueError(
@@ -57,6 +69,7 @@ class HtmlIndexWgetTarPlugin(Plugin):
                         "selected_url": selected_url,
                         "artifact_globs": artifact_globs,
                         "env": job.get("env"),
+                        "user_agent": user_agent,
                     },
                 )
             ]
@@ -66,10 +79,11 @@ class HtmlIndexWgetTarPlugin(Plugin):
         selected_url = resource.meta["selected_url"]
         artifact_globs = resource.meta.get("artifact_globs") or []
         env = resource.meta.get("env")
+        user_agent = str(resource.meta.get("user_agent") or DEFAULT_USER_AGENT)
 
         staging_root = tempfile.mkdtemp(prefix=".html-index-wget-")
         try:
-            _wget_directory(selected_url, staging_root, artifact_globs, env)
+            _wget_directory(selected_url, staging_root, artifact_globs, env, user_agent)
             files = _collect_files(staging_root, artifact_globs)
             if not files:
                 raise RuntimeError("No artifacts downloaded for selected directory")
@@ -99,6 +113,7 @@ def _fetch_links(
     url: str,
     index_html_file: Optional[str] = None,
     env: Optional[Dict[str, Any]] = None,
+    user_agent: str = DEFAULT_USER_AGENT,
 ) -> List[str]:
     if index_html_file:
         with open(index_html_file, "r", encoding="utf-8") as handle:
@@ -111,7 +126,7 @@ def _fetch_links(
         except urllib.error.HTTPError as exc:
             if exc.code != 403:
                 raise
-            body = _fetch_index_with_curl(url, env)
+            body = _fetch_index_with_curl(url, env, user_agent)
     parser = _LinkParser()
     parser.feed(body)
     return parser.links
@@ -171,8 +186,8 @@ def _normalize_globs(value: Any) -> List[str]:
     return value
 
 
-def _fetch_index_with_curl(url: str, env: Optional[Dict[str, Any]]) -> str:
-    cmd = ["curl", "-fsSL", url]
+def _fetch_index_with_curl(url: str, env: Optional[Dict[str, Any]], user_agent: str) -> str:
+    cmd = ["curl", "-fsSL", "-A", user_agent, url]
     result = subprocess.run(
         cmd,
         capture_output=True,
@@ -181,6 +196,10 @@ def _fetch_index_with_curl(url: str, env: Optional[Dict[str, Any]]) -> str:
         env=_subprocess_env(env),
     )
     if result.returncode != 0:
+        if "403" in (result.stderr or ""):
+            raise RuntimeError(
+                "curl index fetch returned 403; set index_html_file to use a local snapshot"
+            )
         raise RuntimeError(result.stderr.strip() or "curl failed to fetch html index")
     return result.stdout
 
@@ -190,11 +209,14 @@ def _wget_directory(
     output_dir: str,
     artifact_globs: List[str],
     env: Optional[Dict[str, Any]],
+    user_agent: str,
 ) -> None:
     wget_bin = _resolve_wget_binary()
     cmd = [
         wget_bin,
         "--no-verbose",
+        "--user-agent",
+        user_agent,
         "--recursive",
         "--no-parent",
         "--no-host-directories",
