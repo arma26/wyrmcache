@@ -81,6 +81,7 @@ Optional keys:
 
 - `env` (optional)
 - `allow_multiple_prunes` (default: false)
+- `artifacts` (optional string or list of glob strings)
 - `job_defaults` (optional)
 - `jobs` (optional list; defaults to empty)
 
@@ -91,6 +92,9 @@ workspaces:
   - name: ember-lark
     env:
       REGION: west
+    artifacts:
+      - artifacts/*.json
+      - reports/**/*.csv
     allow_multiple_prunes: false
     job_defaults:
       plugin: curl
@@ -98,6 +102,12 @@ workspaces:
       allow_multiple_prunes: false
       disable_versioning: false
       protected_versions: []
+
+`artifacts` controls workspace promotion. Each run stages outputs in
+`temp_dir/<workspace-name>/`, hashes files matching the configured globs, and
+promotes to `workspace_root/<workspace-name>/<epoch>/` only when those hashes
+change versus the latest promoted epoch. If no artifacts are configured, every
+successful run is promoted.
 ```
 
 ## Job settings
@@ -206,6 +216,28 @@ Each notification handler supports:
     wget_log: true
     wget_args: "--reject=*.png,*.jpg"
 
+  # html_index_wget_tar plugin
+  - name: html-index-job
+    plugin: html_index_wget_tar
+    url: "https://download.blender.org/release/"
+    dir_glob: "Blender*"
+    # optional: local html snapshot to avoid live index fetch
+    index_html_file: "/path/to/index.html"
+    # optional: glob(s) applied in wget --accept and tar filtering
+    artifact_globs:
+      - "*blender-*.md5"
+    # optional: custom user agent
+    user_agent: "Mozilla/5.0 ..."
+    # optional: DNS override for index curl and wget download
+    resolve_ip: "104.20.41.146"
+    # optional: extra args for index curl (string or list)
+    curl_args: "--connect-timeout 5"
+    # optional: extra args for wget download (string or list)
+    wget_args:
+      - "--timeout=5"
+      - "--tries=1"
+    dest: bundles/blender-release.tar
+
   # git plugin
   - name: git-job
     plugin: git
@@ -220,3 +252,4 @@ Each notification handler supports:
 - `--ignore-lockfile`: ignore an existing lockfile and run anyway
 - `--lock`: create a manual lockfile and exit without running jobs
 - `--unlock`: remove a manual lockfile and exit without running jobs
+- `--debug-job-logs {off,on-error,always}`: print per-job stdout/stderr logs to stderr

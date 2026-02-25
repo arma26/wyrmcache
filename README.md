@@ -34,6 +34,9 @@ uv run python -m src --config config.yaml --unlock
 # Ignore lockfile and force a run
 uv run python -m src --config config.yaml --ignore-lockfile
 
+# Print per-job logs for debugging
+uv run python -m src --config config.yaml --debug-job-logs on-error
+
 # Validate configs
 uv run python -m src.config_check config.yaml
 ```
@@ -98,21 +101,26 @@ Each job can define optional scripts:
 
 ## Version retention
 
-Jobs default to `keep_versions: 3` unless overridden. Set `keep_versions` to a
-different value per job to keep more or fewer versions. Use `protected_versions`
-to pin specific epoch versions so they are never pruned.
+Workspaces are versioned by promoted run epoch. Each run executes in
+`temp_dir/<workspace-name>/`. If configured artifact hashes changed from the
+latest promoted epoch, the staged workspace is moved to
+`workspace_root/<workspace-name>/<epoch>/`.
 
 ## Workspace layout
 
-Downloads are written under the global `workspace_root` using:
-`workspace_root/<workspace-name>/downloads/<job name>/<epoch>/`.
+Promoted workspace outputs are written under:
+`workspace_root/<workspace-name>/<epoch>/`.
 
-Logs are written per run under:
+Logs are written per run under the promoted epoch:
 `workspace_root/<workspace-name>/<epoch>/logs/`.
 
 State and temp data are rooted at the global paths:
 - `state_dir/<workspace-name>/state.json`
-- `temp_dir/<workspace-name>/`
+- `temp_dir/<workspace-name>/` (staging root, always cleaned after each run)
+
+Workspace-level artifacts control promotion. Define `artifacts` as one glob or
+a list of globs; these matched files are hashed in staging and compared to the
+latest promoted epoch.
 
 ## Notifications
 
@@ -195,7 +203,9 @@ workspaces:
           - file_notify
 ```
 
-Jobs write under `workspace_root/<workspace-name>/downloads/` unless you set `dest`, `dest_dir`, or absolute paths.
+Jobs write into the shared staged workspace root (`temp_dir/<workspace-name>`)
+during execution, so jobs can pass outputs to downstream jobs in the same run.
+Relative `dest` paths are rooted at that shared workspace.
 
 ## Testing
 
@@ -209,6 +219,7 @@ Jobs write under `workspace_root/<workspace-name>/downloads/` unless you set `de
 - `git`: mirrors remote git repositories into local storage.
 - `shell`: runs shell commands and writes captured output as versioned artifacts.
 - `wget_crawler`: crawls sites with wget and stores fetched content for offline use.
+- `html_index_wget_tar`: parses an HTML index, selects newest matching directory, downloads with wget, and bundles selected files into a tar.
 
 ## TODO
 
