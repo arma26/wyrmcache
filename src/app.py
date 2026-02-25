@@ -2,7 +2,7 @@ import argparse
 import os
 import sys
 import time
-from typing import Any, Dict
+from typing import Any, Dict, List
 import atexit
 from collections import ChainMap
 
@@ -17,7 +17,10 @@ from .notifications import (
 from .plugins import register_plugins
 
 
-def load_config(path: str) -> Dict[str, Any]:
+REQUIRED_WORKSPACE_KEYS = ("name", "workspace_root", "temp_root", "jobs")
+
+
+def load_workspace_config(path: str) -> Dict[str, Any]:
     try:
         import yaml
     except ImportError as exc:  # pragma: no cover - runtime dependency guard
@@ -27,20 +30,31 @@ def load_config(path: str) -> Dict[str, Any]:
         data = yaml.safe_load(handle) or {}
     if not isinstance(data, dict):
         raise ValueError("Config must be a mapping at the top level")
-    return normalize_config(_interpolate_config(data))
+    config = _interpolate_config(data)
+    _validate_workspace_config(config, path)
+    return normalize_config(config)
 
 
-def load_global_config(path: str) -> Dict[str, Any]:
-    try:
-        import yaml
-    except ImportError as exc:  # pragma: no cover - runtime dependency guard
-        raise RuntimeError("PyYAML is required. Install with: pip install pyyaml") from exc
+def load_config_dir(path: str) -> List[Dict[str, Any]]:
+    if not os.path.exists(path):
+        raise ValueError(f"Config directory not found: {path}")
+    if not os.path.isdir(path):
+        raise ValueError(f"Config path must be a directory: {path}")
 
-    with open(path, "r", encoding="utf-8") as handle:
-        data = yaml.safe_load(handle) or {}
-    if not isinstance(data, dict):
-        raise ValueError("Global config must be a mapping at the top level")
-    return _interpolate_config(data)
+    entries = sorted(
+        entry
+        for entry in os.listdir(path)
+        if entry.endswith(".yaml") or entry.endswith(".yml")
+    )
+    if not entries:
+        raise ValueError(f"Config directory has no .yaml/.yml files: {path}")
+
+    workspaces: List[Dict[str, Any]] = []
+    for entry in entries:
+        workspace_path = os.path.join(path, entry)
+        workspace = load_workspace_config(workspace_path)
+        workspaces.append(workspace)
+    return workspaces
 
 
 def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
@@ -80,6 +94,16 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
     return {**config, "jobs": normalized_jobs, "job_defaults": job_defaults}
 
 
+def _validate_workspace_config(config: Dict[str, Any], path: str) -> None:
+    missing = [key for key in REQUIRED_WORKSPACE_KEYS if key not in config]
+    if missing:
+        raise ValueError(
+            f"Workspace config {path} missing required keys: {', '.join(missing)}"
+        )
+    if not isinstance(config.get("jobs"), list):
+        raise ValueError("Config jobs must be a list when provided")
+
+
 def _interpolate_config(value: Any) -> Any:
     if isinstance(value, dict):
         return {key: _interpolate_config(val) for key, val in value.items()}
@@ -112,16 +136,13 @@ def _interpolate_string(value: str) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Wyrmcache with plugins")
-    parser.add_argument("--config", default="config.yaml", help="Path to config YAML")
     parser.add_argument(
-        "--global-config",
-        default="wyrmcache.config.yaml",
-        help="Path to global config YAML (defaults to project root filename)",
+        "--config", default="config", help="Path to config directory"
     )
     parser.add_argument(
         "--downloads-dir",
         default=None,
-        help="Override downloads directory from config",
+        help="Override downloads directory from the config",
     )
     parser.add_argument(
         "--allow-multiple-prunes",
@@ -145,53 +166,48 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    if args.lock and args.unlock:
+        print(_colorize("Cannot use --lock and --unlock together", "red"), file=sys.stderr)
+        return 2
+
+    try:
+        workspaces = load_config_dir(args.config)
+    except ValueError as exc:
+        print(_colorize(str(exc), "red"), file=sys.stderr)
+        return 2
+
+    exit_code = 0
+    for workspace in workspaces:
+        code = _run_workspace(workspace, args)
+        if code > exit_code:
+            exit_code = code
+    return exit_code
+
+
+def _run_workspace(workspace: Dict[str, Any], args: argparse.Namespace) -> int:
     error_log_path = "errors.log"
 
-    global_config_path = args.global_config
-    if not os.path.isabs(global_config_path):
-        global_config_path = os.path.join(os.getcwd(), global_config_path)
-    if not os.path.exists(global_config_path):
-        print(
-            _colorize(
-                f"Global config not found: {global_config_path}",
-                "red",
-            ),
-            file=sys.stderr,
-        )
-        return 2
+    workspace_name = workspace.get("name", "workspace")
+    print(f"Workspace: {workspace_name}", file=sys.stderr)
 
-    if not os.path.exists(args.config):
-        print(_colorize(f"Config not found: {args.config}", "red"), file=sys.stderr)
-        return 2
-
-    print(f"Loading config: {args.config}", file=sys.stderr)
-    global_config = load_global_config(global_config_path)
-    config = load_config(args.config)
-    workspace_root = global_config.get("workspace_root")
+    workspace_root = workspace.get("workspace_root")
     if not workspace_root:
-        print(
-            _colorize("Global config missing workspace_root", "red"),
-            file=sys.stderr,
-        )
+        print(_colorize("Workspace missing workspace_root", "red"), file=sys.stderr)
         return 2
-    temp_root = global_config.get("temp_root")
+    temp_root = workspace.get("temp_root")
     if not temp_root:
-        print(
-            _colorize("Global config missing temp_root", "red"),
-            file=sys.stderr,
-        )
+        print(_colorize("Workspace missing temp_root", "red"), file=sys.stderr)
         return 2
-    global_notifications = normalize_notifications(global_config.get("notifications"))
+
+    global_notifications = normalize_notifications(workspace.get("notifications"))
     downloads_dir = workspace_root
     if args.downloads_dir:
         downloads_dir = args.downloads_dir
     if args.allow_multiple_prunes:
-        config["allow_multiple_prunes"] = True
-    state_dir = config.get("state_dir", ".state")
+        workspace["allow_multiple_prunes"] = True
+    state_dir = workspace.get("state_dir", ".state")
     lock_path = os.path.join(state_dir, "wyrmcache.lock")
-    if args.lock and args.unlock:
-        print(_colorize("Cannot use --lock and --unlock together", "red"), file=sys.stderr)
-        return 2
+
     if args.lock:
         os.makedirs(state_dir, exist_ok=True)
         if os.path.exists(lock_path):
@@ -258,7 +274,8 @@ def main(argv: list[str] | None = None) -> int:
     notification_plugin = AppriseNotificationPlugin(
         build_notification_sender(global_notifications)
     )
-    jobs = config.get("jobs", [])
+
+    jobs = workspace.get("jobs", [])
     print(f"Jobs: {len(jobs)}", file=sys.stderr)
     name_width = max(
         len("job"),
@@ -363,8 +380,6 @@ def _read_lockfile(path: str) -> str:
             return handle.read().strip()
     except OSError:
         return ""
-
-
 
 
 def _colorize(text: str, color: str) -> str:

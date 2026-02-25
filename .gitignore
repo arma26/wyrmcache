@@ -9,7 +9,6 @@ notes
 __py*
 *.log
 .env.local
-wyrmcache.config.yaml
-wyrmcache.config.local.yaml
 *.egg-info/
 .worktrees/
+config/

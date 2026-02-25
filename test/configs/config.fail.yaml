@@ -1,3 +1,7 @@
+name: storm-forge
+workspace_root: downloads
+temp_root: .state/tmp
+state_dir: .state
 jobs:
   - name: fail-shell
     plugin: shell

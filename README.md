@@ -4,43 +4,60 @@ A download archiver with plugin support and version retention.
 
 ## Quick Start
 
-- Install dependencies: `uv sync`
-- Copy `config.example.yaml` to `config.yaml` and edit the jobs.
-- Copy `wyrmcache.config.example.yaml` to `wyrmcache.config.yaml` and update workspace/temp roots and notifications.
+- Optional (recommended if you use mise): `mise install`
+- Install dependencies (requires network): `uv sync`
+- Create a config directory (required for any run):
+  - `mkdir -p config`
+  - `cp config.example/00-workspace.yaml config/00-workspace.yaml`
+  - Edit `config/00-workspace.yaml` to define your workspace and jobs.
 - Config values can interpolate env vars like `${VAR}` or `${VAR:-default}`.
-- Run: `uv run python -m src --config config.yaml`
+- Run: `uv run python -m src --config config`
 
 ## Example commands
 
 ```bash
-# Run with your main config
-uv run python -m src --config config.yaml
+# Run with your main config directory
+uv run python -m src --config config
 
-# Run with a non-default global config path
-uv run python -m src --config config.yaml --global-config /path/to/wyrmcache.config.yaml
+# Run with a custom config directory
+uv run python -m src --config /path/to/config-dir
 
-# Run with the sample configs
-uv run python -m src --config test/configs/config.curl.yaml
-uv run python -m src --config test/configs/config.shell.yaml
-uv run python -m src --config test/configs/config.github.yaml
-uv run python -m src --config test/configs/config.git.yaml
+# Run with the sample configs (runs each workspace file in test/configs)
+uv run python -m src --config test/configs
+
+# Run a single sample config by copying it into a temp directory
+mkdir -p sample-config
+cp test/configs/config.shell.yaml sample-config/00-workspace.yaml
+uv run python -m src --config sample-config
 
 # Override downloads directory
-uv run python -m src --config config.yaml --downloads-dir download-test
+uv run python -m src --config config --downloads-dir download-test
 
 # Allow multiple prunes in one run (use with care)
-uv run python -m src --config config.yaml --allow-multiple-prunes
+uv run python -m src --config config --allow-multiple-prunes
 
 # Manually lock or unlock, to toggle work if being used in a cron
-uv run python -m src --config config.yaml --lock
-uv run python -m src --config config.yaml --unlock
+uv run python -m src --config config --lock
+uv run python -m src --config config --unlock
 
 # Ignore lockfile and force a run
-uv run python -m src --config config.yaml --ignore-lockfile
+uv run python -m src --config config --ignore-lockfile
 
 # Validate configs
-uv run python -m src.config_check test/configs/config.github.yaml
+uv run python -m src.config_check test/configs
 ```
+
+Notes:
+- Each file in the config directory is a standalone workspace. Files are loaded
+  in alphabetical order and are not merged.
+- `config.shell.yaml` is the fastest offline smoke test.
+- `config.wget.yaml` can be slow and log 404s; that's expected for public sites.
+- The sample configs that fetch from the network (`config.curl.yaml`, `config.github.yaml`,
+  `config.git.yaml`, `config.wget.yaml`) require internet access.
+- Some plugins require external tools on your PATH:
+  - `curl` plugin: `curl`
+  - `git` plugin: `git`
+  - `wget_crawler` plugin: `wget`
 
 ## User stories and intent
 
@@ -97,18 +114,22 @@ to pin specific epoch versions so they are never pruned.
 
 ## Workspace layout
 
-Downloads are written under `workspace_root` from `wyrmcache.config.yaml` using:
+Downloads are written under `workspace_root` from the workspace config using:
 `workspace_root/<job name>/<epoch>/`.
 
 ## Notifications
 
-Notifications are configured only in `wyrmcache.config.yaml`. Jobs can opt out with
-`notifications: false` or opt in when global notifications are disabled with
+Notifications are configured in the workspace config. Jobs can opt out with
+`notifications: false` or opt in when workspace notifications are disabled with
 `notifications: true`.
+
+Apprise is the default notification backend. Configure `notifications.urls` with
+Apprise destinations (`mailto://...`, `discord://...`, `slack://...`, etc.).
+You can also switch `notifications.handlers` to `stdout` and/or `file`.
 
 ## Variable interpolation
 
-Both `config.yaml` and `wyrmcache.config.yaml` support `${VAR}` or `${VAR:-default}`.
+Workspace configs support `${VAR}` or `${VAR:-default}`.
 Missing variables without defaults raise an error.
 
 ## File handling and protections
@@ -131,18 +152,19 @@ Missing variables without defaults raise an error.
 
 See `CONFIG.md` for the full, commented config reference and defaults.
 
-Example:
+Example workspace file:
 
 ```yaml
+name: ember-lark
+workspace_root: downloads
+temp_root: .state/tmp
 job_defaults:
   plugin: shell
-  dest: out.txt
 jobs:
   - name: first
-  - name: second
 ```
 
-Jobs write to `downloads/<job name>/` by default unless you set `dest`, `dest_dir`, or absolute paths.
+Jobs write to `workspace_root/<job name>/` by default unless you set `dest`, `dest_dir`, or absolute paths.
 
 ## Testing
 
@@ -153,6 +175,9 @@ Jobs write to `downloads/<job name>/` by default unless you set `dest`, `dest_di
 
 - `curl`: downloads a URL using curl and tracks ETags to avoid re-downloading.
 - `github_release`: fetches latest GitHub releases and downloads new/updated assets.
+- `git`: mirrors remote git repositories into local storage.
+- `shell`: runs shell commands and writes captured output as versioned artifacts.
+- `wget_crawler`: crawls sites with wget and stores fetched content for offline use.
 
 ## TODO
 

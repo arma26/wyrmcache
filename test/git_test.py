@@ -1,98 +1,117 @@
 import argparse
 import os
-import shutil
 import sys
-import tempfile
 from typing import Any, Dict, List
 
-from src.app import load_config, main as app_main
+from src.app import load_config_dir
 from src.config_check import validate_config
+from src.app import main as app_main
 
 
-def _remove_tree(path: str) -> None:
-    try:
-        shutil.rmtree(path)
-    except FileNotFoundError:
-        return
-
-
-def _write_temp_config(config: Dict[str, Any], state_dir: str) -> str:
-    try:
-        import yaml
-    except ImportError as exc:
-        raise RuntimeError("PyYAML is required. Install with: pip install pyyaml") from exc
-    temp_config = dict(config)
-    temp_config["state_dir"] = state_dir
-    handle = tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False)
-    with handle:
-        yaml.safe_dump(temp_config, handle)
-    return handle.name
-
-
-def _write_temp_global_config(workspace_root: str) -> str:
-    handle = tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False)
-    with handle:
-        handle.write(f"workspace_root: {workspace_root}\n")
-        handle.write(f"temp_root: {os.path.join(workspace_root, '.tmp')}\n")
-    return handle.name
+def _resolve_dest_path(config: Dict[str, Any], job: Dict[str, Any]) -> str:
+    downloads_dir = config.get("downloads_dir", "downloads")
+    name = job.get("name", job.get("plugin", "job"))
+    dest = job.get("dest")
+    if not dest:
+        dest = "repo.git"
+    if os.path.isabs(dest):
+        return dest
+    output_dir = job.get("output_dir")
+    root = output_dir or os.path.join(downloads_dir, name)
+    return os.path.join(root, dest)
 
 
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Run git config and verify mirror creation."
+        description="Mirror a git repo and verify output."\
     )
-    parser.add_argument("config", help="Path to config YAML")
+    parser.add_argument("config", help="Path to config directory")
     args = parser.parse_args(argv)
 
-    config = load_config(args.config)
-    errors = validate_config(config)
+    workspaces = load_config_dir(args.config)
+    workspace = next(
+        (item for item in workspaces if any(job.get("plugin") == "git" for job in item.get("jobs", []))),
+        None,
+    )
+    if not workspace:
+        print("No workspace with git job found in config.", file=sys.stderr)
+        return 1
+
+    errors = validate_config(workspace)
     if errors:
         for error in errors:
             print(error, file=sys.stderr)
         return 1
 
-    job = next((item for item in config.get("jobs", []) if item.get("plugin") == "git"), None)
+    job = next((item for item in workspace.get("jobs", []) if item.get("plugin") == "git"), None)
     if not job:
         print("No git job found in config.", file=sys.stderr)
         return 1
 
-    dest = job.get("dest")
-    if not dest:
-        print("Git job missing dest.", file=sys.stderr)
-        return 1
-    base_downloads_dir = "download-test"
-    os.makedirs(base_downloads_dir, exist_ok=True)
-    downloads_dir = tempfile.mkdtemp(prefix="git-test-", dir=base_downloads_dir)
-    temp_state_dir = os.path.join(downloads_dir, ".state")
-    temp_config_path = _write_temp_config(config, temp_state_dir)
-    global_config_path = _write_temp_global_config(downloads_dir)
-    dest_path = os.path.join(downloads_dir, job.get("name", "git"), dest)
-    marker_path = os.path.join(dest_path, ".mirror-status")
+    downloads_dir = "download-test"
+    exit_code = app_main(
+        [
+            "--config",
+            args.config,
+            "--downloads-dir",
+            downloads_dir,
+        ]
+    )
 
-    try:
-        exit_code = app_main(
-            [
-                "--config",
-                temp_config_path,
-                "--downloads-dir",
-                downloads_dir,
-                "--global-config",
-                global_config_path,
-            ]
-        )
-    finally:
-        if os.path.exists(global_config_path):
-            os.remove(global_config_path)
-
+    dest_path = _resolve_dest_path(
+        {**workspace, "downloads_dir": downloads_dir}, job
+    )
     if exit_code != 0:
         print(f"App returned non-zero exit: {exit_code}", file=sys.stderr)
         return exit_code
-    if not os.path.exists(marker_path):
-        print(f"Expected mirror marker missing: {marker_path}", file=sys.stderr)
+    if not os.path.exists(dest_path):
+        print(f"Expected repo missing: {dest_path}", file=sys.stderr)
         return 1
 
-    _remove_tree(downloads_dir)
+    _remove_git_dir(dest_path)
+
+    state_dir = workspace.get("state_dir", ".state")
+    state_path = os.path.join(state_dir, "state.json")
+    if os.path.exists(state_path):
+        os.remove(state_path)
+        _remove_empty_parents(state_dir, state_dir)
+
+    _remove_empty_parents(os.path.dirname(dest_path), downloads_dir)
+
     return 0
+
+
+def _remove_git_dir(path: str) -> None:
+    if not os.path.isdir(path):
+        return
+    for dirpath, dirnames, filenames in os.walk(path, topdown=False):
+        for filename in filenames:
+            try:
+                os.remove(os.path.join(dirpath, filename))
+            except OSError:
+                continue
+        for dirname in dirnames:
+            try:
+                os.rmdir(os.path.join(dirpath, dirname))
+            except OSError:
+                continue
+    try:
+        os.rmdir(path)
+    except OSError:
+        return
+
+
+def _remove_empty_parents(path: str, stop_at: str) -> None:
+    stop_at = os.path.abspath(stop_at)
+    current = os.path.abspath(path)
+    while current.startswith(stop_at):
+        try:
+            os.rmdir(current)
+        except OSError:
+            break
+        if current == stop_at:
+            break
+        current = os.path.dirname(current)
 
 
 if __name__ == "__main__":

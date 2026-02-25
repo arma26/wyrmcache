@@ -4,24 +4,24 @@
 
 **Goal:** Make fresh-checkout verification and release steps reproducible while tightening unsafe defaults.
 
-**Architecture:** Add deterministic test/bootstrap behavior for required global config, enforce safer purge defaults in scripts, and reconcile docs/build targets so local and CI release checks use one command path.
+**Architecture:** Add deterministic test/bootstrap behavior for required workspace config directories, enforce safer purge defaults in scripts, and reconcile docs/build targets so local and CI release checks use one command path.
 
 **Tech Stack:** Python stdlib + unittest, Make, shell scripts, uv packaging tooling
 
 ---
 
-### Task 1: Fresh-checkout global config bootstrap
+### Task 1: Fresh-checkout config directory bootstrap
 
 **Files:**
 - Modify: `test/test_app.py`
 - Modify: `test/test_base.py`
 - Modify: `src/app.py`
-- Create: `wyrmcache.config.example.yaml`
+- Create: `config.example/00-workspace.yaml`
 
 Steps:
-1. Add a failing test proving app can run config checks in a fresh checkout without a local `wyrmcache.config.yaml`.
+1. Add a failing test proving app can run config checks in a fresh checkout without a local config directory.
 2. Run targeted tests to confirm failure.
-3. Implement minimal fallback behavior to use an example global config for test/config-check flows.
+3. Implement minimal fallback behavior to use an example config directory for test/config-check flows.
 4. Re-run targeted and broader tests.
 
 ### Task 2: Safer external-state CLI defaults

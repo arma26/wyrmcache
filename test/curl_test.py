@@ -1,12 +1,12 @@
 import argparse
 import os
 import sys
-import tempfile
 from typing import Any, Dict, List
 from urllib.parse import urlparse
 
-from src.app import load_config, main as app_main
+from src.app import load_config_dir
 from src.config_check import validate_config
+from src.app import main as app_main
 
 
 def _resolve_dest_path(config: Dict[str, Any], job: Dict[str, Any]) -> str:
@@ -54,52 +54,45 @@ def _find_download(root: str, suffix: str) -> str:
     return direct
 
 
-def _write_temp_global_config(workspace_root: str) -> str:
-    handle = tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False)
-    with handle:
-        handle.write(f"workspace_root: {workspace_root}\n")
-        handle.write(f"temp_root: {os.path.join(workspace_root, '.tmp')}\n")
-    return handle.name
-
-
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Download via curl config and verify file creation."
     )
-    parser.add_argument("config", help="Path to config YAML")
+    parser.add_argument("config", help="Path to config directory")
     args = parser.parse_args(argv)
 
-    config = load_config(args.config)
-    errors = validate_config(config)
+    workspaces = load_config_dir(args.config)
+    workspace = next(
+        (item for item in workspaces if any(job.get("plugin") == "curl" for job in item.get("jobs", []))),
+        None,
+    )
+    if not workspace:
+        print("No workspace with curl job found in config.", file=sys.stderr)
+        return 1
+
+    errors = validate_config(workspace)
     if errors:
         for error in errors:
             print(error, file=sys.stderr)
         return 1
 
-    job = next((item for item in config.get("jobs", []) if item.get("plugin") == "curl"), None)
+    job = next((item for item in workspace.get("jobs", []) if item.get("plugin") == "curl"), None)
     if not job:
         print("No curl job found in config.", file=sys.stderr)
         return 1
 
     downloads_dir = "download-test"
-    global_config_path = _write_temp_global_config(downloads_dir)
-    try:
-        exit_code = app_main(
-            [
-                "--config",
-                args.config,
-                "--downloads-dir",
-                downloads_dir,
-                "--global-config",
-                global_config_path,
-            ]
-        )
-    finally:
-        if os.path.exists(global_config_path):
-            os.remove(global_config_path)
+    exit_code = app_main(
+        [
+            "--config",
+            args.config,
+            "--downloads-dir",
+            downloads_dir,
+        ]
+    )
 
     dest_path = _resolve_dest_path(
-        {**config, "downloads_dir": downloads_dir}, job
+        {**workspace, "downloads_dir": downloads_dir}, job
     )
     if exit_code != 0:
         print(f"App returned non-zero exit: {exit_code}", file=sys.stderr)
@@ -111,7 +104,7 @@ def main(argv: List[str] | None = None) -> int:
     _remove_manifest_files(os.path.dirname(dest_path))
     os.remove(dest_path)
 
-    state_dir = config.get("state_dir", ".state")
+    state_dir = workspace.get("state_dir", ".state")
     state_path = os.path.join(state_dir, "state.json")
     if os.path.exists(state_path):
         os.remove(state_path)

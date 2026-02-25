@@ -1,5 +1,7 @@
+name: pine-harbor
+workspace_root: downloads
+temp_root: .state/tmp
 state_dir: .state
-downloads_dir: downloads
 job_defaults:
   plugin: wget_crawler
 jobs:

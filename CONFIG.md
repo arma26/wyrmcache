@@ -2,44 +2,57 @@
 
 ## Variable interpolation
 
-Both `config.yaml` and `wyrmcache.config.yaml` support `${VAR}` or `${VAR:-default}`.
+Workspace configs support `${VAR}` or `${VAR:-default}`.
 Missing variables without defaults raise an error.
 
-## Global config (wyrmcache.config.yaml)
+## Config directory
 
-This file is required and lives in the project root by default.
-You can also pass `--global-config PATH` to load it from another location.
+`--config` must point to a directory containing one or more workspace files.
+Each file is loaded in alphabetical order. Files are not merged; each file is a
+standalone workspace.
+
+## Workspace config
+
+Each workspace file is a YAML mapping with required keys:
+
+- `name` (required): workspace identifier used for logging.
+- `workspace_root` (required): root directory for finalized downloads.
+- `temp_root` (required): root directory for temp downloads before moving to `workspace_root`.
+- `jobs` (required): list of jobs.
+
+Optional keys:
+
+- `state_dir` (default: `.state`)
+- `notifications` (optional)
+- `allow_multiple_prunes` (default: false)
+- `job_defaults` (optional)
+
+Example:
 
 ```yaml
-# Root directory for finalized downloads (required)
+name: ember-lark
 workspace_root: downloads
-
-# Root directory for temporary downloads before moving to workspace_root (required)
 temp_root: .state/tmp
-
-# Global notifications (optional)
+state_dir: .state
 notifications:
-  # enable notifications (default: true)
   enabled: true
-  # notify on: all, success, error (default: all)
   notify_on: all
-  # handlers: apprise, stdout, file (default: apprise)
   handlers:
     - apprise
-  # apprise URLs for push destinations
   urls:
     - pover://user@token
-  # file handler output path (default: notifications.log)
   file_path: notifications.log
-  # max characters per message (default: 1800)
   max_chars: 1800
-  # max lines per message (default: 25)
   max_lines: 25
-  # seconds to sleep between notification chunks (default: 0)
   rate_limit_seconds: 0
+job_defaults:
+  plugin: curl
+jobs:
+  - name: curl-job
+    url: https://example.com/file.txt
 ```
 
-## Global settings
+## Workspace settings
 
 ```yaml
 # Path to the state directory (default: ".state")
@@ -86,7 +99,7 @@ jobs:
     frequency: hour
     # override frequency if the previous run failed
     frequency_on_failure: minute
-    # job-specific notifications (optional; overrides global enable/disable)
+    # job-specific notifications (optional; overrides workspace enable/disable)
     notifications: false
 
     # Optional hooks (shell scripts/commands)
@@ -101,8 +114,6 @@ jobs:
 
 ```yaml
 # Plugin-specific fields (examples below)
-
-    # Plugin-specific fields (examples below)
 
   # curl plugin
   - name: curl-job
@@ -151,8 +162,7 @@ jobs:
 
 ## CLI flags
 
-- `--config PATH`: override config file path (default: `config.yaml`)
-- `--global-config PATH`: override global config path (default: `wyrmcache.config.yaml` in `cwd`)
-- `--downloads-dir DIR`: override `downloads_dir` from the config
+- `--config PATH`: override config directory path (default: `config`)
+- `--downloads-dir DIR`: override `workspace_root` from the config
 - `--allow-multiple-prunes`: allow pruning more than one version in a single run
 - `--ignore-lockfile`: ignore an existing lockfile and run anyway

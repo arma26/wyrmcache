@@ -1,91 +1,82 @@
 import argparse
 import os
 import sys
-import tempfile
 from typing import Any, Dict, List
 
-from src.app import load_config, main as app_main
+from src.app import load_config_dir
 from src.config_check import validate_config
+from src.app import main as app_main
 
 
-def _find_download(root: str, suffix: str) -> str:
-    direct = os.path.join(root, suffix)
-    if os.path.exists(direct):
-        return direct
-    target = os.path.basename(suffix)
-    for dirpath, _, filenames in os.walk(root):
-        if target in filenames:
-            return os.path.join(dirpath, target)
-    return direct
-
-
-def _write_temp_global_config(workspace_root: str) -> str:
-    handle = tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False)
-    with handle:
-        handle.write(f"workspace_root: {workspace_root}\n")
-        handle.write(f"temp_root: {os.path.join(workspace_root, '.tmp')}\n")
-    return handle.name
+def _resolve_dest_path(config: Dict[str, Any], job: Dict[str, Any]) -> str:
+    downloads_dir = config.get("downloads_dir", "downloads")
+    name = job.get("name", job.get("plugin", "job"))
+    dest = job.get("dest")
+    if not dest:
+        dest = "shell.txt"
+    if os.path.isabs(dest):
+        return dest
+    output_dir = job.get("output_dir")
+    root = output_dir or os.path.join(downloads_dir, name)
+    return os.path.join(root, dest)
 
 
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Run shell config and verify output creation."
+        description="Run a shell config and verify output."\
     )
-    parser.add_argument("config", help="Path to config YAML")
+    parser.add_argument("config", help="Path to config directory")
     args = parser.parse_args(argv)
 
-    config = load_config(args.config)
-    errors = validate_config(config)
+    workspaces = load_config_dir(args.config)
+    workspace = next(
+        (item for item in workspaces if any(job.get("plugin") == "shell" for job in item.get("jobs", []))),
+        None,
+    )
+    if not workspace:
+        print("No workspace with shell job found in config.", file=sys.stderr)
+        return 1
+
+    errors = validate_config(workspace)
     if errors:
         for error in errors:
             print(error, file=sys.stderr)
         return 1
 
-    job = next((item for item in config.get("jobs", []) if item.get("plugin") == "shell"), None)
+    job = next((item for item in workspace.get("jobs", []) if item.get("plugin") == "shell"), None)
     if not job:
         print("No shell job found in config.", file=sys.stderr)
         return 1
 
     downloads_dir = "download-test"
-    global_config_path = _write_temp_global_config(downloads_dir)
-    try:
-        exit_code = app_main(
-            [
-                "--config",
-                args.config,
-                "--downloads-dir",
-                downloads_dir,
-                "--global-config",
-                global_config_path,
-            ]
-        )
-    finally:
-        if os.path.exists(global_config_path):
-            os.remove(global_config_path)
+    exit_code = app_main(
+        [
+            "--config",
+            args.config,
+            "--downloads-dir",
+            downloads_dir,
+        ]
+    )
 
+    dest_path = _resolve_dest_path(
+        {**workspace, "downloads_dir": downloads_dir}, job
+    )
     if exit_code != 0:
         print(f"App returned non-zero exit: {exit_code}", file=sys.stderr)
         return exit_code
-
-    dest = job.get("dest")
-    if not dest:
-        print("Shell job missing dest.", file=sys.stderr)
-        return 1
-
-    dest_path = _find_download(os.path.join(downloads_dir, job.get("name", "shell")), dest)
     if not os.path.exists(dest_path):
         print(f"Expected output missing: {dest_path}", file=sys.stderr)
         return 1
 
-    _remove_manifest_files(os.path.dirname(dest_path))
     os.remove(dest_path)
-    _remove_empty_parents(os.path.dirname(dest_path), downloads_dir)
 
-    state_dir = config.get("state_dir", ".state")
+    state_dir = workspace.get("state_dir", ".state")
     state_path = os.path.join(state_dir, "state.json")
     if os.path.exists(state_path):
         os.remove(state_path)
         _remove_empty_parents(state_dir, state_dir)
+
+    _remove_empty_parents(os.path.dirname(dest_path), downloads_dir)
 
     return 0
 
@@ -101,19 +92,6 @@ def _remove_empty_parents(path: str, stop_at: str) -> None:
         if current == stop_at:
             break
         current = os.path.dirname(current)
-
-
-def _remove_manifest_files(path: str) -> None:
-    try:
-        entries = os.listdir(path)
-    except OSError:
-        return
-    for entry in entries:
-        if entry.startswith("manifest-") and entry.endswith(".json"):
-            try:
-                os.remove(os.path.join(path, entry))
-            except OSError:
-                continue
 
 
 if __name__ == "__main__":
