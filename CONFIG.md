@@ -25,34 +25,50 @@ Optional keys:
 - `env` (optional): global environment variables.
 - `notifications` (optional): list of named notification handlers.
 
-Example:
+Example (offline, copy/paste ready):
 
 ```yaml
-workspace_root: downloads
-state_dir: .state
-temp_dir: .state/tmp
-env:
-  SITE: global
+workspace_root: ./downloads
+state_dir: ./.state
+temp_dir: ./.state/tmp
 notifications:
-  - name: work_pushover
-    handler: apprise
-    urls:
-      - pover://work@token
-  - name: personal_pushover
-    handler: apprise
-    urls:
-      - pover://personal@token
+  - name: stdout_notify
+    handler: stdout
 workspaces:
-  - name: ember-lark
-    env:
-      SITE: workspace
+  - name: demo
     job_defaults:
-      plugin: curl
+      plugin: shell
     jobs:
-      - name: curl-job
-        env:
-          SITE: job
-        url: https://example.com/file.txt
+      - name: epoch
+        command: "date -u +%s"
+        version_command: "date -u +%s"
+        dest: shell/epoch.txt
+        notification_handlers:
+          - stdout_notify
+```
+
+```yaml
+workspace_root: ./downloads
+state_dir: ./.state
+temp_dir: ./.state/tmp
+notifications:
+  - name: file_notify
+    handler: file
+    file_path: notifications.log
+workspaces:
+  - name: demo
+    job_defaults:
+      plugin: shell
+    jobs:
+      - name: hour
+        command: "date -u +%H"
+        version_command: "date -u +%H"
+        dest: shell/hour.txt
+        pre_command: "echo preparing shell output"
+        post_command: "echo packaged shell output"
+        version_compare_command: "diff -q \"$LOCAL_PATH\" \"$REMOTE_PATH\" >/dev/null"
+        notification_handlers:
+          - file_notify
 ```
 
 ## Workspace config
@@ -117,22 +133,29 @@ global handlers apply.
 
 ```yaml
 notifications:
-  - name: work_pushover
-    handler: apprise
-    urls:
-      - pover://work@token
-  - name: personal_pushover
-    handler: apprise
-    urls:
-      - pover://personal@token
+  - name: stdout_notify
+    handler: stdout
+  - name: file_notify
+    handler: file
+    file_path: notifications.log
 
 workspaces:
-  - name: ember-lark
+  - name: demo
+    job_defaults:
+      plugin: shell
     jobs:
-      - name: work-only
-        plugin: shell
+      - name: stdout-only
+        command: "date -u +%s"
+        version_command: "date -u +%s"
+        dest: shell/epoch.txt
         notification_handlers:
-          - work_pushover
+          - stdout_notify
+      - name: file-only
+        command: "date -u +%H"
+        version_command: "date -u +%H"
+        dest: shell/hour.txt
+        notification_handlers:
+          - file_notify
 ```
 
 Each notification handler supports:

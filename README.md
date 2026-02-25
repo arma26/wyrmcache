@@ -149,36 +149,50 @@ priority: job > workspace > global.
 
 See `CONFIG.md` for the full, commented config reference and defaults.
 
-Example config file:
+Example config files (offline, copy/paste ready):
 
 ```yaml
-workspace_root: downloads
-state_dir: .state
-temp_dir: .state/tmp
-env:
-  SITE: global
+workspace_root: ./downloads
+state_dir: ./.state
+temp_dir: ./.state/tmp
 notifications:
-  - name: work_pushover
-    handler: apprise
-    urls:
-      - pover://work@token
-  - name: personal_pushover
-    handler: apprise
-    urls:
-      - pover://personal@token
+  - name: stdout_notify
+    handler: stdout
 workspaces:
-  - name: ember-lark
-    env:
-      SITE: workspace
+  - name: demo
     job_defaults:
       plugin: shell
     jobs:
-      - name: first
-        env:
-          SITE: job
+      - name: epoch
+        command: "date -u +%s"
+        version_command: "date -u +%s"
+        dest: shell/epoch.txt
         notification_handlers:
-          - work_pushover
-        dest: ${SITE}/first.txt
+          - stdout_notify
+```
+
+```yaml
+workspace_root: ./downloads
+state_dir: ./.state
+temp_dir: ./.state/tmp
+notifications:
+  - name: file_notify
+    handler: file
+    file_path: notifications.log
+workspaces:
+  - name: demo
+    job_defaults:
+      plugin: shell
+    jobs:
+      - name: hour
+        command: "date -u +%H"
+        version_command: "date -u +%H"
+        dest: shell/hour.txt
+        pre_command: "echo preparing shell output"
+        post_command: "echo packaged shell output"
+        version_compare_command: "diff -q \"$LOCAL_PATH\" \"$REMOTE_PATH\" >/dev/null"
+        notification_handlers:
+          - file_notify
 ```
 
 Jobs write under `workspace_root/<workspace-name>/downloads/` unless you set `dest`, `dest_dir`, or absolute paths.
