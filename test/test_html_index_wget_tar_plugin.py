@@ -60,7 +60,7 @@ class TestHtmlIndexWgetTarPlugin(LoggedTestCase):
 
         def _run(cmd, capture_output, text, check, env):
             _ = capture_output, text, check, env
-            if cmd[:4] == ["wget", "--no-verbose", "-O", "-"]:
+            if "-O" in cmd and "-" in cmd:
                 calls["index"] += 1
                 return mock.Mock(returncode=0, stdout=index_html, stderr="")
             calls["download"] += 1

@@ -172,7 +172,8 @@ def _normalize_globs(value: Any) -> List[str]:
 
 
 def _fetch_index_with_wget(url: str, env: Optional[Dict[str, Any]]) -> str:
-    cmd = ["wget", "--no-verbose", "-O", "-", url]
+    wget_bin = _resolve_wget_binary()
+    cmd = [wget_bin, "--no-verbose", "-O", "-", url]
     result = subprocess.run(
         cmd,
         capture_output=True,
@@ -191,8 +192,9 @@ def _wget_directory(
     artifact_globs: List[str],
     env: Optional[Dict[str, Any]],
 ) -> None:
+    wget_bin = _resolve_wget_binary()
     cmd = [
-        "wget",
+        wget_bin,
         "--no-verbose",
         "--recursive",
         "--no-parent",
@@ -212,6 +214,16 @@ def _wget_directory(
     )
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip() or "wget failed")
+
+
+def _resolve_wget_binary() -> str:
+    path_bin = shutil.which("wget")
+    if path_bin:
+        return path_bin
+    brew_bin = "/opt/homebrew/bin/wget"
+    if os.path.exists(brew_bin):
+        return brew_bin
+    return "wget"
 
 
 def _collect_files(root: str, artifact_globs: List[str]) -> List[str]:
