@@ -37,6 +37,50 @@ def _find_download(root: str, relative_path: str) -> str:
 
 
 class TestHtmlIndexWgetTarPlugin(LoggedTestCase):
+    def test_selects_newest_matching_dir_by_modified_timestamp(self):
+        plugin = HtmlIndexWgetTarPlugin()
+        job = {
+            "plugin": "html_index_wget_tar",
+            "url": "https://download.blender.org/release/",
+            "dir_glob": "Blender*",
+            "dest": "bundles/blender.tar",
+        }
+
+        index_html = (
+            "<html><body>"
+            '<a href="Blender4.1/">Blender4.1/</a> 18-Jul-2024 09:10 -\n'
+            '<a href="Blender4.2/">Blender4.2/</a> 22-Aug-2024 12:43 -\n'
+            '<a href="Blender4.0/">Blender4.0/</a> 10-Jun-2024 08:00 -\n'
+            "</body></html>"
+        ).encode("utf-8")
+
+        def _urlopen(req, timeout=30):
+            _ = timeout
+            return _FakeResponse(index_html)
+
+        commands = []
+
+        def _run(cmd, capture_output, text, check, env):
+            _ = capture_output, text, check, env
+            commands.append(cmd)
+            out_dir = cmd[cmd.index("-P") + 1]
+            os.makedirs(os.path.join(out_dir, "pkg"), exist_ok=True)
+            with open(os.path.join(out_dir, "pkg", "blender-4.2.tar.xz"), "wb") as handle:
+                handle.write(b"data")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("urllib.request.urlopen", side_effect=_urlopen), mock.patch(
+                "subprocess.run", side_effect=_run
+            ):
+                result = run_job(plugin, job, state, downloads)
+
+            self.assertTrue(result.updated)
+            self.assertTrue(commands)
+            self.assertTrue(commands[0][-1].endswith("/Blender4.2/"))
+
     def test_falls_back_to_wget_for_index_when_http_forbidden(self):
         plugin = HtmlIndexWgetTarPlugin()
         job = {

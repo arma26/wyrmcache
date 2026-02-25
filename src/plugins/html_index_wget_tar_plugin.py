@@ -9,6 +9,7 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -112,15 +113,30 @@ class HtmlIndexWgetTarPlugin(Plugin):
 class _LinkParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
-        self.links: List[str] = []
+        self.links: List["IndexLink"] = []
+        self._current_index: Optional[int] = None
 
     def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
         if tag.lower() != "a":
             return
         for key, value in attrs:
             if key.lower() == "href" and value:
-                self.links.append(value)
+                self.links.append(IndexLink(href=value, context=""))
+                self._current_index = len(self.links) - 1
                 return
+
+    def handle_data(self, data: str) -> None:
+        if self._current_index is None:
+            return
+        if not data:
+            return
+        self.links[self._current_index].context += data
+
+
+@dataclass
+class IndexLink:
+    href: str
+    context: str
 
 
 def _fetch_links(
@@ -130,7 +146,7 @@ def _fetch_links(
     user_agent: str = DEFAULT_USER_AGENT,
     stdout_log_path: Optional[str] = None,
     stderr_log_path: Optional[str] = None,
-) -> List[str]:
+) -> List[IndexLink]:
     if index_html_file:
         with open(index_html_file, "r", encoding="utf-8") as handle:
             body = handle.read()
@@ -155,10 +171,11 @@ def _fetch_links(
 
 
 def _select_newest_dir(
-    links: List[str], base_url: str, dir_glob: str
+    links: List[IndexLink], base_url: str, dir_glob: str
 ) -> Tuple[Optional[str], Optional[str]]:
     candidates: List[Tuple[Tuple[int, ...], str, str]] = []
-    for href in links:
+    for link in links:
+        href = link.href
         parsed = urllib.parse.urlparse(href)
         path = parsed.path or href
         name = path.rstrip("/").split("/")[-1]
@@ -166,7 +183,7 @@ def _select_newest_dir(
             continue
         if not fnmatch.fnmatch(name, dir_glob):
             continue
-        version = _extract_date_key(name)
+        version = _extract_modified_key(link.context) or _extract_date_key(name)
         if version is None:
             continue
         absolute = urllib.parse.urljoin(base_url, href)
@@ -195,6 +212,50 @@ def _extract_date_key(value: str) -> Optional[Tuple[int, ...]]:
         minute = int(match.group(5) or 0)
         second = int(match.group(6) or 0)
         return (year, month, day, hour, minute, second)
+    return None
+
+
+def _extract_modified_key(value: str) -> Optional[Tuple[int, ...]]:
+    month_map = {
+        "jan": 1,
+        "feb": 2,
+        "mar": 3,
+        "apr": 4,
+        "may": 5,
+        "jun": 6,
+        "jul": 7,
+        "aug": 8,
+        "sep": 9,
+        "oct": 10,
+        "nov": 11,
+        "dec": 12,
+    }
+    apache_match = re.search(
+        r"(\d{2})-([A-Za-z]{3})-(\d{4})\s+(\d{2}):(\d{2})",
+        value,
+    )
+    if apache_match:
+        day = int(apache_match.group(1))
+        month = month_map.get(apache_match.group(2).lower())
+        year = int(apache_match.group(3))
+        hour = int(apache_match.group(4))
+        minute = int(apache_match.group(5))
+        if month:
+            return (year, month, day, hour, minute, 0)
+
+    iso_match = re.search(
+        r"(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})(?::(\d{2}))?",
+        value,
+    )
+    if iso_match:
+        year = int(iso_match.group(1))
+        month = int(iso_match.group(2))
+        day = int(iso_match.group(3))
+        hour = int(iso_match.group(4))
+        minute = int(iso_match.group(5))
+        second = int(iso_match.group(6) or 0)
+        return (year, month, day, hour, minute, second)
+
     return None
 
 
