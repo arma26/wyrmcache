@@ -1,4 +1,5 @@
 import os
+import shlex
 import subprocess
 import tempfile
 from typing import Any, Dict, Optional
@@ -29,7 +30,9 @@ class CurlPlugin(Plugin):
         local_version = versions.get(resource_key)
         etag = local_version
         job_env = job.get("env")
-        remote_version = _fetch_etag(url, etag, job_env)
+        user_agent = str(job.get("user_agent") or "wyrmcache")
+        curl_args = _normalize_curl_args(job.get("curl_args"))
+        remote_version = _fetch_etag(url, etag, job_env, user_agent, curl_args)
 
         resource = RemoteResource(
             key=resource_key,
@@ -39,6 +42,8 @@ class CurlPlugin(Plugin):
             meta={
                 "url": url,
                 "env": job_env,
+                "user_agent": user_agent,
+                "curl_args": curl_args,
                 "stdout_log_path": job.get("stdout_log_path"),
                 "stderr_log_path": job.get("stderr_log_path"),
             },
@@ -47,7 +52,9 @@ class CurlPlugin(Plugin):
 
     def fetch(self, resource: RemoteResource, temp_path: str) -> None:
         url = resource.meta["url"]
-        cmd = ["curl", "-sS", "-L", "-o", temp_path, url]
+        cmd = ["curl", "-sS", "-L", "-A", resource.meta.get("user_agent", "wyrmcache")]
+        cmd.extend(resource.meta.get("curl_args") or [])
+        cmd.extend(["-o", temp_path, url])
         result = subprocess.run(
             cmd,
             capture_output=True,
@@ -89,10 +96,18 @@ def _extract_header(headers: str, header_name: str) -> Optional[str]:
     return None
 
 
-def _fetch_etag(url: str, etag: Optional[str], env: Optional[Dict[str, Any]]) -> Optional[str]:
+def _fetch_etag(
+    url: str,
+    etag: Optional[str],
+    env: Optional[Dict[str, Any]],
+    user_agent: str,
+    curl_args: list[str],
+) -> Optional[str]:
     headers_path = _temp_headers_path()
     try:
-        cmd = ["curl", "-sS", "-I", "-L", "-D", headers_path, "-o", os.devnull, url]
+        cmd = ["curl", "-sS", "-I", "-L", "-A", user_agent]
+        cmd.extend(curl_args)
+        cmd.extend(["-D", headers_path, "-o", os.devnull, url])
         if etag:
             cmd.extend(["-H", f"If-None-Match: {etag}"])
         result = subprocess.run(
@@ -128,3 +143,19 @@ def _safe_remove(path: str) -> None:
         os.remove(path)
     except FileNotFoundError:
         return
+
+
+def _normalize_curl_args(extra_args: Any) -> list[str]:
+    if extra_args is None:
+        return []
+    if isinstance(extra_args, str):
+        return shlex.split(extra_args)
+    if isinstance(extra_args, list):
+        normalized: list[str] = []
+        for arg in extra_args:
+            if isinstance(arg, str):
+                normalized.extend(shlex.split(arg))
+            else:
+                normalized.append(str(arg))
+        return normalized
+    return [str(extra_args)]

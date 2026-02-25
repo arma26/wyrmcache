@@ -137,6 +137,24 @@ Config values support `${VAR}` or `${VAR:-default}`. Missing variables without
 defaults raise an error. Environment variables are merged with the following
 priority: job > workspace > global.
 
+## Global plugin defaults
+
+You can set global per-plugin defaults with top-level `plugin_config`:
+
+```yaml
+plugin_config:
+  "*":
+    debug: true
+  curl:
+    user_agent: "Mozilla/5.0 ..."
+    curl_args: "--connect-timeout 5"
+  html_index_wget_tar:
+    user_agent: "Mozilla/5.0 ..."
+    wget_args: "--timeout=5 --tries=1"
+```
+
+Defaults are merged as: wildcard (`*`) then plugin-specific, then job values.
+
 ## File handling and protections
 
 - Downloads are written to a temporary file and atomically moved into place once

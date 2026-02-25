@@ -24,6 +24,7 @@ Optional keys:
 
 - `env` (optional): global environment variables.
 - `notifications` (optional): list of named notification handlers.
+- `plugin_config` (optional): mapping of plugin names to default fields applied to jobs.
 
 Example (offline, copy/paste ready):
 
@@ -31,6 +32,17 @@ Example (offline, copy/paste ready):
 workspace_root: ./downloads
 state_dir: ./.state
 temp_dir: ./.state/tmp
+plugin_config:
+  "*":
+    debug: true
+  curl:
+    user_agent: "Mozilla/5.0 ..."
+    curl_args: "--connect-timeout 5"
+  html_index_wget_tar:
+    user_agent: "Mozilla/5.0 ..."
+    wget_args:
+      - "--timeout=5"
+      - "--tries=1"
 notifications:
   - name: stdout_notify
     handler: stdout
@@ -46,6 +58,13 @@ workspaces:
         notification_handlers:
           - stdout_notify
 ```
+
+`plugin_config` behavior:
+
+- Keys are plugin names (for example `curl`, `html_index_wget_tar`) and optional `*` wildcard.
+- `*` applies to all plugins.
+- Plugin-specific entries override `*` defaults.
+- Job-level fields still win over `plugin_config` defaults.
 
 ```yaml
 workspace_root: ./downloads
@@ -189,6 +208,8 @@ Each notification handler supports:
     url: https://example.com/file.txt
     dest: example/file.txt # optional, defaults to URL basename
     dest_dir: curl-job # optional, prepends to dest
+    user_agent: "Mozilla/5.0 ..."
+    curl_args: "--connect-timeout 5 --retry 2"
 
   # github_release plugin
   - name: github-job

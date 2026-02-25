@@ -39,6 +39,51 @@ def _find_download(root: str, relative_path: str) -> str:
 
 
 class TestCurlPlugin(LoggedTestCase):
+    def test_curl_plugin_applies_user_agent_and_curl_args(self):
+        plugin = CurlPlugin()
+        job = {
+            "plugin": "curl",
+            "url": "https://example.com/file",
+            "dest": "file.txt",
+            "user_agent": "agent-test",
+            "curl_args": "--retry 2",
+        }
+
+        seen = {"head": None, "get": None}
+
+        def _run(cmd, capture_output, text, **kwargs):
+            _ = capture_output, text, kwargs
+            if "-I" in cmd:
+                seen["head"] = list(cmd)
+                header_path = cmd[cmd.index("-D") + 1]
+                with open(header_path, "w", encoding="utf-8") as handle:
+                    handle.write("HTTP/1.1 200 OK\nETag: \"etag\"\n")
+                return mock.Mock(returncode=0, stderr="")
+            seen["get"] = list(cmd)
+            out_path = cmd[cmd.index("-o") + 1]
+            with open(out_path, "w", encoding="utf-8") as handle:
+                handle.write("payload")
+            return mock.Mock(returncode=0, stderr="")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("subprocess.run", side_effect=_run):
+                result = run_job(plugin, job, state, downloads)
+            self.assertTrue(result.updated)
+
+        self.assertIsNotNone(seen["head"])
+        self.assertIsNotNone(seen["get"])
+        self.assertIn("-A", seen["head"])
+        self.assertIn("agent-test", seen["head"])
+        self.assertIn("--retry", seen["head"])
+        self.assertIn("2", seen["head"])
+        self.assertIn("-A", seen["get"])
+        self.assertIn("agent-test", seen["get"])
+        self.assertIn("--retry", seen["get"])
+        self.assertIn("2", seen["get"])
+
     def test_curl_plugin_downloads_and_tracks_etag(self):
         """Downloads content and stores etag."""
         plugin = CurlPlugin()

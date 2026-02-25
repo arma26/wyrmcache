@@ -49,6 +49,7 @@ def load_config_file(path: str) -> Dict[str, Any]:
     state_dir = _interpolate_config(data["state_dir"], base_env)
     temp_dir = _interpolate_config(data["temp_dir"], base_env)
     notifications = normalize_named_notifications(data.get("notifications"))
+    plugin_config = _normalize_plugin_config(data.get("plugin_config"))
 
     workspaces = []
     for index, workspace in enumerate(data["workspaces"]):
@@ -58,6 +59,7 @@ def load_config_file(path: str) -> Dict[str, Any]:
                 base_env,
                 global_env,
                 notifications,
+                plugin_config,
                 index,
             )
         )
@@ -68,6 +70,7 @@ def load_config_file(path: str) -> Dict[str, Any]:
         "temp_dir": temp_dir,
         "env": global_env,
         "notifications": notifications,
+        "plugin_config": plugin_config,
         "workspaces": workspaces,
     }
 
@@ -114,6 +117,7 @@ def _normalize_workspace_config(
     base_env: Dict[str, str],
     global_env: Dict[str, str],
     global_notifications: Dict[str, Dict[str, Any]],
+    global_plugin_config: Dict[str, Dict[str, Any]],
     index: int,
 ) -> Dict[str, Any]:
     if not isinstance(workspace, dict):
@@ -149,9 +153,10 @@ def _normalize_workspace_config(
     for job in normalized.get("jobs", []):
         if "notifications" in job:
             raise ValueError("Job notifications are not supported; use global only")
-        job_env = _normalize_env(job.get("env"), merged_workspace_env)
-        merged_env = _merge_env(merged_workspace_env, job_env)
         job_copy = dict(job)
+        job_copy = _apply_plugin_config(job_copy, global_plugin_config)
+        job_env = _normalize_env(job_copy.get("env"), merged_workspace_env)
+        merged_env = _merge_env(merged_workspace_env, job_env)
         job_copy["env"] = merged_env
         job_copy = _interpolate_config(job_copy, merged_env)
         job_copy["notifications"] = _select_notifications(
@@ -218,6 +223,39 @@ def _normalize_artifacts(value: Any) -> List[str]:
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise ValueError("Workspace artifacts must be a string or list of strings")
     return value
+
+
+def _normalize_plugin_config(value: Any) -> Dict[str, Dict[str, Any]]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError("Config plugin_config must be a mapping when provided")
+    normalized: Dict[str, Dict[str, Any]] = {}
+    for key, item in value.items():
+        if not isinstance(item, dict):
+            raise ValueError("Each plugin_config entry must be a mapping")
+        normalized[str(key)] = dict(item)
+    return normalized
+
+
+def _apply_plugin_config(
+    job: Dict[str, Any],
+    plugin_config: Dict[str, Dict[str, Any]],
+) -> Dict[str, Any]:
+    plugin_name = job.get("plugin")
+    if not plugin_name:
+        return job
+    merged: Dict[str, Any] = {}
+    wildcard = plugin_config.get("*")
+    if wildcard:
+        merged.update(wildcard)
+    plugin_specific = plugin_config.get(str(plugin_name))
+    if plugin_specific:
+        merged.update(plugin_specific)
+    if not merged:
+        return job
+    merged.update(job)
+    return merged
 
 
 def _validate_workspace_versioning(

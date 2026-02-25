@@ -20,6 +20,7 @@ def _write_config_file(
     global_env_yaml: str | None = None,
     workspace_env_yaml: str | None = None,
     notifications_yaml: str | None = None,
+    plugin_config_yaml: str | None = None,
     workspace_extra_yaml: str | None = None,
 ) -> str:
     path = os.path.join(root, "config.yaml")
@@ -35,6 +36,8 @@ def _write_config_file(
             handle.write(global_env_yaml)
         if notifications_yaml:
             handle.write(notifications_yaml)
+        if plugin_config_yaml:
+            handle.write(plugin_config_yaml)
         handle.write("workspaces:\n")
         handle.write(f"  - name: {name}\n")
         if workspace_env_yaml:
@@ -136,6 +139,51 @@ class TestLoadConfigFile(LoggedTestCase):
         load_config_data["jobs"] = [dict(item) for item in config["jobs"]]
         normalize_config(load_config_data)
         self.assertEqual(load_config_data["jobs"], original_jobs)
+
+    def test_load_config_applies_global_plugin_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                plugin_config_yaml=(
+                    "plugin_config:\n"
+                    "  \"*\":\n"
+                    "    debug: true\n"
+                    "  curl:\n"
+                    "    user_agent: test-agent\n"
+                ),
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: c\n"
+                    "        plugin: curl\n"
+                    "        url: https://example.com/file.txt\n"
+                    "      - name: s\n"
+                    "        plugin: shell\n"
+                    "        command: \"printf hi\"\n"
+                    "        dest: shell/out.txt\n"
+                ),
+            )
+
+            data = load_config_file(config_path)
+
+        jobs = data["workspaces"][0]["jobs"]
+        curl_job = next(item for item in jobs if item.get("plugin") == "curl")
+        shell_job = next(item for item in jobs if item.get("plugin") == "shell")
+        self.assertTrue(curl_job["debug"])
+        self.assertEqual(curl_job["user_agent"], "test-agent")
+        self.assertTrue(shell_job["debug"])
+        self.assertNotIn("user_agent", shell_job)
+
+    def test_load_config_rejects_invalid_plugin_config_entries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                plugin_config_yaml=(
+                    "plugin_config:\n"
+                    "  curl: invalid\n"
+                ),
+            )
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
 
 
 class TestConfigFile(LoggedTestCase):
