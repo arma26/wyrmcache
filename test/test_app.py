@@ -402,5 +402,163 @@ class TestNotifications(LoggedTestCase):
                 load_config_file(config_path)
 
 
+class TestWorkspaceArtifacts(LoggedTestCase):
+    def _workspace_epochs(self, root: str) -> list[str]:
+        workspace_root = os.path.join(root, "downloads", WORKSPACE_NAME)
+        if not os.path.isdir(workspace_root):
+            return []
+        return sorted(
+            [
+                name
+                for name in os.listdir(workspace_root)
+                if name.isdigit() and os.path.isdir(os.path.join(workspace_root, name))
+            ]
+        )
+
+    def test_promotes_epoch_when_artifact_hash_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    artifacts:\n"
+                    "      - artifacts/output.txt\n"
+                ),
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: build\n"
+                    "        plugin: shell\n"
+                    "        command: \"printf 'first'\"\n"
+                    "        dest: artifacts/output.txt\n"
+                ),
+            )
+
+            with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
+                first_code = app_main(["--config", config_path])
+            self.assertEqual(first_code, 0)
+            first_epochs = self._workspace_epochs(tmp)
+            self.assertEqual(len(first_epochs), 1)
+
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    artifacts:\n"
+                    "      - artifacts/output.txt\n"
+                ),
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: build\n"
+                    "        plugin: shell\n"
+                    "        command: \"printf 'second'\"\n"
+                    "        dest: artifacts/output.txt\n"
+                ),
+            )
+            with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
+                second_code = app_main(["--config", config_path, "--ignore-lockfile"])
+            self.assertEqual(second_code, 0)
+
+            epochs = self._workspace_epochs(tmp)
+            self.assertEqual(len(epochs), 2)
+            latest = os.path.join(tmp, "downloads", WORKSPACE_NAME, epochs[-1])
+            self.assertTrue(os.path.exists(os.path.join(latest, "logs", "build.stdout.log")))
+            with open(
+                os.path.join(latest, "artifacts", "output.txt"),
+                "r",
+                encoding="utf-8",
+            ) as handle:
+                self.assertEqual(handle.read(), "second")
+
+    def test_skips_promotion_when_artifact_hash_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    artifacts:\n"
+                    "      - artifacts/output.txt\n"
+                ),
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: build\n"
+                    "        plugin: shell\n"
+                    "        command: \"printf 'same'\"\n"
+                    "        dest: artifacts/output.txt\n"
+                ),
+            )
+            with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
+                first_code = app_main(["--config", config_path])
+                second_code = app_main(["--config", config_path, "--ignore-lockfile"])
+            self.assertEqual(first_code, 0)
+            self.assertEqual(second_code, 0)
+            epochs = self._workspace_epochs(tmp)
+            self.assertEqual(len(epochs), 1)
+
+    def test_cleans_temp_workspace_after_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    artifacts:\n"
+                    "      - artifacts/output.txt\n"
+                ),
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: build\n"
+                    "        plugin: shell\n"
+                    "        command: \"printf 'clean'\"\n"
+                    "        dest: artifacts/output.txt\n"
+                ),
+            )
+            with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
+                first_code = app_main(["--config", config_path])
+                second_code = app_main(["--config", config_path, "--ignore-lockfile"])
+
+            self.assertEqual(first_code, 0)
+            self.assertEqual(second_code, 0)
+            self.assertFalse(os.path.exists(os.path.join(tmp, "tmp", WORKSPACE_NAME)))
+
+
+class TestVersioningValidation(LoggedTestCase):
+    def test_artifacts_conflict_with_disable_versioning(self):
+        """Rejects disable_versioning when workspace artifacts are configured."""
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    artifacts:\n"
+                    "      - artifacts/output.txt\n"
+                ),
+                jobs_yaml=(
+                    "    job_defaults:\n"
+                    "      plugin: shell\n"
+                    "      disable_versioning: true\n"
+                    "    jobs:\n"
+                    "      - name: build\n"
+                    "        command: \"printf 'x'\"\n"
+                    "        dest: artifacts/output.txt\n"
+                ),
+            )
+
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
+
+    def test_versioning_requires_artifacts(self):
+        """Rejects explicit versioning when workspace artifacts are not configured."""
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                jobs_yaml=(
+                    "    job_defaults:\n"
+                    "      plugin: shell\n"
+                    "      disable_versioning: false\n"
+                    "    jobs:\n"
+                    "      - name: build\n"
+                    "        command: \"printf 'x'\"\n"
+                    "        dest: artifacts/output.txt\n"
+                ),
+            )
+
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
+
+
 if __name__ == "__main__":
     unittest.main()

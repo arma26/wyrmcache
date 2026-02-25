@@ -1,5 +1,9 @@
 import argparse
+import errno
+import glob
+import hashlib
 import os
+import shutil
 import sys
 import time
 from typing import Any, Dict, List
@@ -138,6 +142,8 @@ def _normalize_workspace_config(
         if key in {"jobs", "job_defaults", "env"}:
             continue
         workspace_fields[key] = _interpolate_config(value, merged_workspace_env)
+    artifacts = _normalize_artifacts(workspace_fields.get("artifacts"))
+    workspace_fields["artifacts"] = artifacts
 
     normalized_jobs = []
     for job in normalized.get("jobs", []):
@@ -152,6 +158,8 @@ def _normalize_workspace_config(
             job_copy, global_notifications
         )
         normalized_jobs.append(job_copy)
+
+    _validate_workspace_versioning(workspace_fields, job_defaults, normalized_jobs)
 
     return {
         **workspace_fields,
@@ -200,6 +208,57 @@ def _validate_workspace_config(config: Dict[str, Any], index: int) -> None:
         )
     if "jobs" in config and not isinstance(config.get("jobs"), list):
         raise ValueError("Config jobs must be a list when provided")
+
+
+def _normalize_artifacts(value: Any) -> List[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value]
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ValueError("Workspace artifacts must be a string or list of strings")
+    return value
+
+
+def _validate_workspace_versioning(
+    workspace_fields: Dict[str, Any],
+    job_defaults: Dict[str, Any],
+    jobs: List[Dict[str, Any]],
+) -> None:
+    has_artifacts = bool(workspace_fields.get("artifacts"))
+    disable_true_scopes: List[str] = []
+    disable_false_scopes: List[str] = []
+
+    def collect(scope: str, item: Dict[str, Any]) -> None:
+        if "disable_versioning" not in item:
+            return
+        value = item.get("disable_versioning")
+        if not isinstance(value, bool):
+            raise ValueError(f"{scope} disable_versioning must be a boolean when provided")
+        if value:
+            disable_true_scopes.append(scope)
+            return
+        disable_false_scopes.append(scope)
+
+    collect("Workspace", workspace_fields)
+    collect("Workspace job_defaults", job_defaults)
+    for index, job in enumerate(jobs):
+        collect(f"Workspace job[{index}]", job)
+
+    if has_artifacts and disable_true_scopes:
+        scope = disable_true_scopes[0]
+        raise ValueError(
+            f"{scope} sets disable_versioning=true, which is not allowed when workspace artifacts are configured"
+        )
+    if not has_artifacts and disable_false_scopes:
+        scope = disable_false_scopes[0]
+        raise ValueError(
+            f"{scope} sets disable_versioning=false; workspace artifacts are required when versioning is enabled"
+        )
+    if disable_true_scopes and disable_false_scopes:
+        raise ValueError(
+            "disable_versioning=true cannot be combined with versioning-enabled settings in the same workspace"
+        )
 
 
 def _normalize_env(value: Any, base_env: Dict[str, str]) -> Dict[str, str]:
@@ -322,13 +381,13 @@ def _run_workspace(
         return 2
 
     workspace_base = os.path.join(workspace_root, workspace_name)
-    downloads_dir = os.path.join(workspace_base, "downloads")
+    run_stage_dir = os.path.join(temp_root_base, workspace_name)
     state_dir = os.path.join(state_root, workspace_name)
-    temp_root = os.path.join(temp_root_base, workspace_name)
-
-    run_epoch = _next_epoch_dir(workspace_base)
-    log_root = os.path.join(workspace_base, run_epoch, "logs")
+    temp_root = run_stage_dir
+    log_root = os.path.join(run_stage_dir, "logs")
     error_log_path = os.path.join(log_root, "errors.log")
+    if os.path.exists(run_stage_dir):
+        shutil.rmtree(run_stage_dir, ignore_errors=True)
     os.makedirs(log_root, exist_ok=True)
 
     if args.allow_multiple_prunes:
@@ -387,7 +446,8 @@ def _run_workspace(
             return 2
         atexit.register(_release_lock, lock_path)
 
-    print(f"Downloads dir: {downloads_dir}", file=sys.stderr)
+    print(f"Workspace dir: {workspace_base}", file=sys.stderr)
+    print(f"Staging dir: {run_stage_dir}", file=sys.stderr)
     print(f"State dir: {state_dir}", file=sys.stderr)
     print(f"Temp dir: {temp_root}", file=sys.stderr)
     print(f"Logs dir: {log_root}", file=sys.stderr)
@@ -405,6 +465,7 @@ def _run_workspace(
     notification_plugin = AppriseNotificationPlugin(build_notification_sender)
 
     jobs = workspace.get("jobs", [])
+    artifacts = workspace.get("artifacts", [])
     print(f"Jobs: {len(jobs)}", file=sys.stderr)
     name_width = max(
         len("job"),
@@ -427,6 +488,9 @@ def _run_workspace(
     for job in jobs:
         job_config = dict(job)
         job_config["temp_root"] = temp_root
+        job_config["output_dir"] = run_stage_dir
+        job_config["keep_versions"] = None
+        job_config["use_epoch_dirs"] = False
         job_name = job_config.get("name", job_config.get("plugin", "job"))
         job_config["stdout_log_path"] = os.path.join(log_root, f"{job_name}.stdout.log")
         job_config["stderr_log_path"] = os.path.join(log_root, f"{job_name}.stderr.log")
@@ -438,7 +502,7 @@ def _run_workspace(
             continue
         try:
             plugin = registry.get(plugin_name)
-            result = run_job(plugin, job_config, state, downloads_dir)
+            result = run_job(plugin, job_config, state, run_stage_dir)
             message = result.message
             if result.updated:
                 message = _colorize(message, "green")
@@ -490,7 +554,28 @@ def _run_workspace(
         notification_plugin.send(notification_queue)
     except Exception as exc:
         print(_colorize(f"Notification error: {exc}", "red"), file=sys.stderr)
-    return 1 if errors else 0
+
+    try:
+        if errors:
+            return 1
+
+        latest_epoch_dir = _latest_epoch_dir(workspace_base)
+        should_promote = _artifacts_changed(
+            run_stage_dir,
+            latest_epoch_dir,
+            artifacts,
+        )
+        if not should_promote:
+            print("No artifact changes; skipping promotion.")
+            return 0
+
+        run_epoch = _next_epoch_dir(workspace_base)
+        target_epoch_dir = os.path.join(workspace_base, run_epoch)
+        _promote_workspace(run_stage_dir, target_epoch_dir)
+        print(f"Promoted workspace epoch: {target_epoch_dir}")
+        return 0
+    finally:
+        shutil.rmtree(run_stage_dir, ignore_errors=True)
 
 
 def _next_epoch_dir(parent: str) -> str:
@@ -500,6 +585,65 @@ def _next_epoch_dir(parent: str) -> str:
         if not os.path.exists(candidate):
             return str(epoch)
         epoch += 1
+
+
+def _latest_epoch_dir(parent: str) -> str | None:
+    if not os.path.isdir(parent):
+        return None
+    epochs = [name for name in os.listdir(parent) if name.isdigit()]
+    if not epochs:
+        return None
+    latest = max(int(name) for name in epochs)
+    candidate = os.path.join(parent, str(latest))
+    if os.path.isdir(candidate):
+        return candidate
+    return None
+
+
+def _artifacts_changed(
+    staged_root: str,
+    latest_root: str | None,
+    artifacts: List[str],
+) -> bool:
+    if not artifacts:
+        return True
+    staged_hashes = _hash_artifacts(staged_root, artifacts)
+    if not staged_hashes:
+        raise RuntimeError("No artifacts matched configured workspace globs")
+    if latest_root is None:
+        return True
+    latest_hashes = _hash_artifacts(latest_root, artifacts)
+    return staged_hashes != latest_hashes
+
+
+def _hash_artifacts(root: str, artifacts: List[str]) -> Dict[str, str]:
+    files: Dict[str, str] = {}
+    for pattern in artifacts:
+        matches = glob.glob(os.path.join(root, pattern), recursive=True)
+        for path in matches:
+            if not os.path.isfile(path):
+                continue
+            relpath = os.path.relpath(path, root)
+            files[relpath] = _md5sum(path)
+    return dict(sorted(files.items()))
+
+
+def _md5sum(path: str) -> str:
+    digest = hashlib.md5()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 64), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _promote_workspace(staged_root: str, target_root: str) -> None:
+    os.makedirs(os.path.dirname(target_root), exist_ok=True)
+    try:
+        os.replace(staged_root, target_root)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        shutil.move(staged_root, target_root)
 
 
 def _release_lock(path: str) -> None:
