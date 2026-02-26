@@ -429,6 +429,30 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
         job_config.get("stderr_log_path"),
         job_env,
     )
+    if job_config.get("output", True) is False:
+        command = job_config.get("command")
+        if not command:
+            raise ValueError("output=false requires a job command")
+        _run_command(
+            command,
+            "command",
+            job_config.get("stdout_log_path"),
+            job_config.get("stderr_log_path"),
+            job_env,
+        )
+        _update_job_run_status(plugin_state, job_config, job_frequency, "ok")
+        _run_command(
+            job_config.get("post_command"),
+            "post_command",
+            job_config.get("stdout_log_path"),
+            job_config.get("stderr_log_path"),
+            job_env,
+        )
+        _cleanup_temp_root(
+            job_config.get("temp_root"),
+            job_config.get("name", job_config.get("plugin", "job")),
+        )
+        return PluginResult(updated=False, message="executed without output")
     try:
         listing = plugin.list_resources(job_config, local_state)
     except Exception as exc:
@@ -719,15 +743,10 @@ def _version_override_says_same(
 
 
 def _effective_frequency(job_config: Dict[str, Any], plugin_state: Dict[str, Any]) -> Optional[str]:
-    """Return the frequency to apply, honoring failure overrides."""
+    """Return the configured frequency for this job."""
     job_frequency = job_config.get("frequency")
     if not job_frequency:
         return None
-    job_key = job_key_for_config(job_config)
-    last_status = plugin_state.get("last_status", {}).get(job_key)
-    override = job_config.get("frequency_on_failure")
-    if last_status == "error" and override:
-        return override
     return job_frequency
 
 

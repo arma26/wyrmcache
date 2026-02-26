@@ -1,5 +1,14 @@
 # Config Reference
 
+## CLI flags
+
+- `--config PATH`: path to config file (default: `config.yaml`)
+- `--allow-multiple-prunes`: allow pruning more than one version in a single run
+- `--ignore-lockfile`: ignore an existing lockfile and run anyway
+- `--lock`: create a manual lockfile and exit without running jobs
+- `--unlock`: remove a manual lockfile and exit without running jobs
+- `--debug-job-logs {off,on-error,always}`: print per-job stdout/stderr logs to stderr
+
 ## Variable interpolation
 
 Config values support `${VAR}` or `${VAR:-default}`.
@@ -152,6 +161,7 @@ workspaces:
     jobs:
       - name: example-job
         enabled: true # optional, defaults to true; set false to skip the job
+        output: true # optional, defaults to true; set false to run command without writing/versioning assets
         plugin: curl # optional if job_defaults provides it
         keep_versions: 3 # optional, overrides default
         allow_multiple_prunes: false # optional, overrides default
@@ -161,7 +171,7 @@ workspaces:
         output_dir: downloads/example-job
         dest_dir: example-job
         frequency: hour
-        frequency_on_failure: minute
+        failed_retry: 1
         env:
           SITE: job
 
@@ -169,6 +179,12 @@ workspaces:
         post_command: "echo finished job"
         version_compare_command: "diff -q \"$LOCAL_PATH\" \"$REMOTE_PATH\" >/dev/null"
 ```
+
+`output: false` is intended for command-only jobs (cron-like tasks) where you want
+execution and logs but no downloaded/versioned artifact output.
+
+`failed_retry` is a non-negative integer. It retries a failed job immediately in
+the same run (`failed_retry: 1` means one retry after the first failure).
 
 ## Notifications
 
@@ -208,7 +224,7 @@ Each notification handler supports:
 - `name` (required)
 - `handler` (required: `apprise`, `stdout`, `file`)
 - `urls` (optional, list)
-- `notify_on` (optional: `all`, `success`, `error`)
+- `notify_on` (optional list: `all`, `success`, `error`, `recovered`)
 - `enabled` (optional)
 - `max_chars`, `max_lines`, `rate_limit_seconds` (optional)
 - `file_path` (optional, for `file` handler)
@@ -231,7 +247,8 @@ Each notification handler supports:
   # github_release plugin
   - name: github-job
     plugin: github_release
-    repo: owner/repo
+    repo: owner/repo # or use owner + repo fields below
+    owner: owner # optional when repo is just the repo name
     asset_regex: '\.zip$' # optional, filter asset names
     dest_dir: releases/owner-repo # optional, defaults to workspace root (.)
 
@@ -267,7 +284,7 @@ Each notification handler supports:
     # optional: custom user agent
     user_agent: "Mozilla/5.0 ..."
     # optional: DNS override for index curl and wget download
-    resolve_ip: "104.20.41.146"
+    resolve_ip: "1.1.1.1"
     # optional: extra args for index curl (string or list)
     curl_args: "--connect-timeout 5"
     # optional: extra args for wget download (string or list)
@@ -282,12 +299,3 @@ Each notification handler supports:
     url: https://example.com/repo.git
     dest: repos/example.git
 ```
-
-## CLI flags
-
-- `--config PATH`: path to config file (default: `config.yaml`)
-- `--allow-multiple-prunes`: allow pruning more than one version in a single run
-- `--ignore-lockfile`: ignore an existing lockfile and run anyway
-- `--lock`: create a manual lockfile and exit without running jobs
-- `--unlock`: remove a manual lockfile and exit without running jobs
-- `--debug-job-logs {off,on-error,always}`: print per-job stdout/stderr logs to stderr

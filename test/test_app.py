@@ -235,6 +235,54 @@ class TestLoadConfigFile(LoggedTestCase):
             with self.assertRaises(ValueError):
                 load_config_file(config_path)
 
+    def test_load_config_rejects_invalid_job_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: command-only\n"
+                    "        output: maybe\n"
+                    "        plugin: shell\n"
+                    "        command: \"date -u +%s\"\n"
+                    "        dest: shell/out.txt\n"
+                ),
+            )
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
+
+    def test_load_config_rejects_frequency_on_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: retry\n"
+                    "        plugin: shell\n"
+                    "        frequency_on_failure: minute\n"
+                    "        command: \"date -u +%s\"\n"
+                    "        dest: shell/out.txt\n"
+                ),
+            )
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
+
+    def test_load_config_rejects_invalid_failed_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: retry\n"
+                    "        plugin: shell\n"
+                    "        failed_retry: nope\n"
+                    "        command: \"date -u +%s\"\n"
+                    "        dest: shell/out.txt\n"
+                ),
+            )
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
+
 
 class TestConfigFile(LoggedTestCase):
     def test_config_requires_file(self):
@@ -260,6 +308,23 @@ class TestConfigFile(LoggedTestCase):
             with self.assertRaises(ValueError):
                 load_config_file(config_path)
 
+    def test_workspace_rejects_invalid_keep_failed_builds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = os.path.join(tmp, "config.yaml")
+            with open(config_path, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "workspace_root: downloads\n"
+                    "state_dir: state\n"
+                    "temp_dir: tmp\n"
+                    "workspaces:\n"
+                    "  - name: bad\n"
+                    "    keep_failed_builds: maybe\n"
+                    "    jobs: []\n"
+                )
+
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
+
     def test_disabled_job_skips_without_plugin(self):
         with tempfile.TemporaryDirectory() as tmp:
             config_path = _write_config_file(
@@ -276,6 +341,34 @@ class TestConfigFile(LoggedTestCase):
                 exit_code = app_main(["--config", config_path])
             self.assertEqual(exit_code, 0)
             self.assertIn("Job disabled", stdout.getvalue())
+
+    def test_failed_retry_retries_then_succeeds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: retry-job\n"
+                    "        plugin: shell\n"
+                    "        failed_retry: 1\n"
+                    "        command: \"date -u +%s\"\n"
+                    "        dest: shell/out.txt\n"
+                ),
+            )
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch(
+                "src.app.run_job",
+                side_effect=[
+                    RuntimeError("first failure"),
+                    PluginResult(updated=True, message="done", changed=1, skipped=0),
+                ],
+            ) as mocked_run_job:
+                with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                    exit_code = app_main(["--config", config_path])
+            self.assertEqual(exit_code, 0)
+            self.assertEqual(mocked_run_job.call_count, 2)
+            self.assertIn("Retrying job after failure (1/1)", stderr.getvalue())
 
 
 class TestLockfile(LoggedTestCase):
@@ -449,6 +542,61 @@ class TestNotifications(LoggedTestCase):
             body = sender_instance.send.call_args.kwargs["body"]
             self.assertIn("job: sample", body)
             self.assertIn("status: ok", body)
+
+    def test_notifications_recovered_on_failed_to_passing_transition(self):
+        class DummyPlugin(Plugin):
+            name = "shell"
+
+            def list_resources(self, job, local_state):
+                return ResourceListing(resources=[])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            notifications_yaml = (
+                "notifications:\n"
+                "  - name: work_pushover\n"
+                "    handler: apprise\n"
+                "    notify_on:\n"
+                "      - recovered\n"
+                "    urls:\n"
+                "      - pover://work@token\n"
+            )
+            config_path = _write_config_file(
+                tmp,
+                notifications_yaml=notifications_yaml,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: sample\n"
+                    "        plugin: shell\n"
+                    "        notification_handlers:\n"
+                    "          - work_pushover\n"
+                ),
+            )
+
+            def _register(registry):
+                registry.register(DummyPlugin())
+
+            sender_instance = mock.Mock()
+            with mock.patch(
+                "src.app.register_plugins", side_effect=_register
+            ), mock.patch(
+                "src.app.PluginRegistry.get", return_value=DummyPlugin()
+            ), mock.patch(
+                "src.app.run_job",
+                side_effect=[
+                    RuntimeError("boom"),
+                    PluginResult(updated=True, message="done", changed=1, skipped=0),
+                ],
+            ), mock.patch(
+                "src.app.build_notification_sender", return_value=sender_instance
+            ), mock.patch("sys.stderr"), mock.patch("sys.stdout"):
+                first = app_main(["--config", config_path])
+                second = app_main(["--config", config_path, "--ignore-lockfile"])
+
+            self.assertEqual(first, 1)
+            self.assertEqual(second, 0)
+            sender_instance.send.assert_called_once()
+            body = sender_instance.send.call_args.kwargs["body"]
+            self.assertIn("transition: failed_to_passing", body)
 
     def test_notifications_unknown_handler_errors(self):
         """Errors when a job references an unknown handler name."""
@@ -663,6 +811,33 @@ class TestWorkspaceArtifacts(LoggedTestCase):
                 exit_code = app_main(["--config", config_path])
 
             self.assertEqual(exit_code, 0)
+
+    def test_preserves_failed_workspace_when_configured(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml="    keep_failed_builds: true\n",
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: failing-shell\n"
+                    "        plugin: shell\n"
+                    "        command: \"sh -c 'echo boom 1>&2; exit 1'\"\n"
+                    "        dest: shell/fail.txt\n"
+                ),
+            )
+            with mock.patch("time.time", return_value=100):
+                with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
+                    exit_code = app_main(["--config", config_path])
+
+            self.assertEqual(exit_code, 1)
+            failed_root = os.path.join(tmp, "downloads", WORKSPACE_NAME, "failed")
+            self.assertTrue(os.path.isdir(failed_root))
+            archived_runs = sorted(
+                entry for entry in os.listdir(failed_root) if entry.isdigit()
+            )
+            self.assertEqual(archived_runs, ["100"])
+            error_log = os.path.join(failed_root, "100", "logs", "errors.log")
+            self.assertTrue(os.path.exists(error_log))
 
 
 class TestVersioningValidation(LoggedTestCase):

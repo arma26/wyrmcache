@@ -134,6 +134,8 @@ select which handlers apply by setting `notification_handlers`.
 Apprise is the default notification backend. Configure each handler with `handler`
 and `urls` using Apprise destinations (`mailto://...`, `discord://...`, `slack://...`, etc.).
 Supported handlers are `apprise`, `stdout`, and `file`.
+`notify_on` must be a list; supported values are `all`, `success`, `error`, and
+`recovered` (failed-to-passing transition).
 
 ## Variable interpolation
 
@@ -255,6 +257,7 @@ Jobs write into the shared staged workspace root (`temp_dir/<workspace-name>`)
 during execution, so jobs can pass outputs to downstream jobs in the same run.
 Relative `dest` paths are rooted at that shared workspace.
 Set `enabled: false` on a job to skip it explicitly; skipped jobs print `Job disabled`.
+Set `output: false` on a command job when you want execution without writing/versioning assets.
 
 ## Testing
 

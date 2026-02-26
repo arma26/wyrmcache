@@ -42,6 +42,100 @@ def _find_download(root: str, relative_path: str) -> str:
 
 
 class TestGitHubReleasePlugin(LoggedTestCase):
+    def test_github_plugin_supports_owner_plus_repo_fields(self):
+        plugin = GitHubReleasePlugin()
+        job = {
+            "plugin": "github_release",
+            "owner": "FreeCAD",
+            "repo": "FreeCAD",
+            "asset_regex": "\\.zip$",
+        }
+
+        release_payload = {
+            "id": 10,
+            "assets": [
+                {
+                    "name": "tool.zip",
+                    "updated_at": "2024-01-01T00:00:00Z",
+                    "browser_download_url": "https://example.com/tool.zip",
+                }
+            ],
+        }
+        seen_release_url = {"value": None}
+
+        def fake_urlopen(request, timeout=30):
+            url = request.full_url
+            if url.endswith("/releases"):
+                seen_release_url["value"] = url
+                body = json.dumps([release_payload]).encode("utf-8")
+                return FakeResponse(body, headers={"ETag": '"etag"'})
+            return FakeResponse(b"content")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                result = run_job(plugin, job, state, downloads)
+
+        self.assertTrue(result.updated)
+        self.assertEqual(
+            seen_release_url["value"],
+            "https://api.github.com/repos/FreeCAD/FreeCAD/releases",
+        )
+
+    def test_github_plugin_writes_debug_logs(self):
+        plugin = GitHubReleasePlugin()
+        job = {
+            "plugin": "github_release",
+            "repo": "owner/repo",
+            "asset_regex": "\\.zip$",
+            "dest_dir": "releases/owner-repo",
+        }
+
+        release_payload = {
+            "id": 10,
+            "tag_name": "v1.2.3",
+            "assets": [
+                {
+                    "name": "tool.zip",
+                    "updated_at": "2024-01-01T00:00:00Z",
+                    "browser_download_url": "https://example.com/tool.zip",
+                }
+            ],
+        }
+
+        def fake_urlopen(request, timeout=30):
+            url = request.full_url
+            if url.endswith("/releases"):
+                body = json.dumps([release_payload]).encode("utf-8")
+                return FakeResponse(body, headers={"ETag": '"etag"'})
+            return FakeResponse(b"content")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stdout_log_path = os.path.join(tmp, "stdout.log")
+            stderr_log_path = os.path.join(tmp, "stderr.log")
+            job["stdout_log_path"] = stdout_log_path
+            job["stderr_log_path"] = stderr_log_path
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                result = run_job(plugin, job, state, downloads)
+
+            self.assertTrue(result.updated)
+            with open(stdout_log_path, "r", encoding="utf-8") as handle:
+                stdout_log = handle.read()
+            self.assertIn("github_release config:", stdout_log)
+            self.assertIn("github_release API endpoint:", stdout_log)
+            self.assertIn("github_release matched asset:", stdout_log)
+            self.assertIn("github_release download start:", stdout_log)
+            self.assertIn("github_release download complete:", stdout_log)
+            if os.path.exists(stderr_log_path):
+                with open(stderr_log_path, "r", encoding="utf-8") as handle:
+                    self.assertEqual(handle.read(), "")
+
     def test_github_plugin_defaults_dest_dir_to_workspace_root(self):
         plugin = GitHubReleasePlugin()
         job = {

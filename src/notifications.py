@@ -54,6 +54,7 @@ def format_job_notification_lines(
     job_config: Dict[str, Any],
     result: Any,
     error: Optional[Exception],
+    transition: Optional[str] = None,
 ) -> List[str]:
     job_name = job_config.get("name", job_config.get("plugin", "job"))
     lines = [f"job: {job_name}"]
@@ -69,6 +70,8 @@ def format_job_notification_lines(
     lines.append(f"changed: {result.changed}")
     lines.append(f"skipped: {result.skipped}")
     lines.append(f"message: {result.message}")
+    if transition == "failed_to_passing":
+        lines.append("transition: failed_to_passing")
     return lines
 
 
@@ -170,6 +173,7 @@ class NotificationQueue:
         job_config: Dict[str, Any],
         result: Any,
         error: Optional[Exception],
+        transition: Optional[str] = None,
     ) -> None:
         notifications = job_config.get("notifications") or []
         if isinstance(notifications, dict):
@@ -178,7 +182,7 @@ class NotificationQueue:
             if not config.get("enabled", True):
                 continue
             notify_on = config.get("notify_on", ["all"])
-            if not _should_notify(notify_on, result, error):
+            if not _should_notify(notify_on, result, error, transition):
                 continue
             urls = config.get("urls") or []
             if not urls:
@@ -193,7 +197,7 @@ class NotificationQueue:
             )
             group = self._groups.setdefault(key, {"config": config, "entries": []})
             group["entries"].append(
-                format_job_notification_lines(job_config, result, error)
+                format_job_notification_lines(job_config, result, error, transition=transition)
             )
 
     def groups(self) -> List[Dict[str, Any]]:
@@ -232,19 +236,18 @@ class AppriseNotificationPlugin:
 def _normalize_notify_on(value: Any) -> List[str]:
     if value is None:
         return ["all"]
-    if isinstance(value, str):
-        values = [value]
-    elif isinstance(value, list):
-        values = value
-    else:
-        raise ValueError("notifications notify_on must be a string or list")
+    if not isinstance(value, list):
+        raise ValueError("notifications notify_on must be a list")
+    values = value
     normalized = []
     for item in values:
         entry = str(item).strip().lower()
-        if entry in ("all", "success", "error"):
+        if entry in ("all", "success", "error", "recovered"):
             normalized.append(entry)
         else:
-            raise ValueError("notifications notify_on must be all, success, or error")
+            raise ValueError(
+                "notifications notify_on must be all, success, error, or recovered"
+            )
     return normalized or ["all"]
 
 
@@ -252,8 +255,11 @@ def _should_notify(
     notify_on: List[str],
     result: Any,
     error: Optional[Exception],
+    transition: Optional[str],
 ) -> bool:
     if "all" in notify_on:
+        return True
+    if "recovered" in notify_on and transition == "failed_to_passing":
         return True
     if error is not None:
         return "error" in notify_on

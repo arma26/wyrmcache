@@ -219,11 +219,31 @@ def _validate_workspace_config(config: Dict[str, Any], index: int) -> None:
         )
     if "jobs" in config and not isinstance(config.get("jobs"), list):
         raise ValueError("Config jobs must be a list when provided")
+    if "keep_failed_builds" in config and not isinstance(
+        config.get("keep_failed_builds"), bool
+    ):
+        raise ValueError("Workspace keep_failed_builds must be a boolean when provided")
 
 
 def _validate_job_config(config: Dict[str, Any]) -> None:
     if "enabled" in config and not isinstance(config.get("enabled"), bool):
         raise ValueError("Job enabled must be a boolean when provided")
+    if "output" in config and not isinstance(config.get("output"), bool):
+        raise ValueError("Job output must be a boolean when provided")
+    if "frequency_on_failure" in config:
+        raise ValueError(
+            "Job frequency_on_failure has been removed; use failed_retry instead"
+        )
+    if "failed_retry" in config:
+        value = config.get("failed_retry")
+        if isinstance(value, bool):
+            raise ValueError("Job failed_retry must be a non-negative integer")
+        try:
+            normalized = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Job failed_retry must be a non-negative integer") from exc
+        if normalized < 0:
+            raise ValueError("Job failed_retry must be a non-negative integer")
 
 
 def _is_job_enabled(config: Dict[str, Any]) -> bool:
@@ -620,9 +640,28 @@ def _run_workspace_inner(
                 "job.plugin": plugin_name,
             },
         ) as job_span:
+            failed_retry = int(job_config.get("failed_retry", 0))
+            attempt = 0
             try:
                 plugin = registry.get(plugin_name)
-                result = run_job(plugin, job_config, state, run_stage_dir)
+                job_key = job_key_for_config(job_config)
+                plugin_state = state.get_plugin_state(plugin_name)
+                previous_outcome = plugin_state.get("last_outcome", {}).get(job_key)
+                while True:
+                    try:
+                        result = run_job(plugin, job_config, state, run_stage_dir)
+                        break
+                    except Exception:
+                        if attempt >= failed_retry:
+                            raise
+                        attempt += 1
+                        print(
+                            _colorize(
+                                f"Retrying job after failure ({attempt}/{failed_retry})",
+                                "yellow",
+                            ),
+                            file=sys.stderr,
+                        )
                 message = result.message
                 if result.updated:
                     message = _colorize(message, "green")
@@ -643,15 +682,24 @@ def _run_workspace_inner(
                 )
                 total_changed += result.changed
                 total_skipped += result.skipped
+                plugin_state.setdefault("last_outcome", {})[job_key] = "ok"
+                transition = _status_transition(previous_outcome, "ok")
                 state.save()
-                notification_queue.enqueue(job_config, result=result, error=None)
+                notification_queue.enqueue(
+                    job_config,
+                    result=result,
+                    error=None,
+                    transition=transition,
+                )
                 if job_span is not None:
                     job_span.set_attribute("job.updated", result.updated)
                     job_span.set_attribute("job.skipped", result.skipped)
                     job_span.set_attribute("job.changed", result.changed)
+                    job_span.set_attribute("job.retry_count", attempt)
             except Exception as exc:
                 if job_span is not None:
                     mark_span_error(job_span, exc)
+                    job_span.set_attribute("job.retry_count", attempt)
                 error_text = _colorize(str(exc), "red")
                 print(
                     f"{name.ljust(name_width)} "
@@ -661,11 +709,17 @@ def _run_workspace_inner(
                     f"{error_text}",
                     file=sys.stderr,
                 )
-                if job.get("frequency") or job.get("frequency_on_failure"):
+                if job.get("frequency"):
                     job_key = job_key_for_config(job_config)
                     plugin_state = state.get_plugin_state(plugin_name)
                     plugin_state.setdefault("last_status", {})[job_key] = "error"
                     plugin_state.setdefault("last_run", {})[job_key] = time.time()
+                else:
+                    job_key = job_key_for_config(job_config)
+                    plugin_state = state.get_plugin_state(plugin_name)
+                previous_outcome = plugin_state.get("last_outcome", {}).get(job_key)
+                plugin_state.setdefault("last_outcome", {})[job_key] = "error"
+                transition = _status_transition(previous_outcome, "error")
                 with open(error_log_path, "a", encoding="utf-8") as handle:
                     handle.write(
                         f"job={name} plugin={plugin_name} status=error error={exc}\n"
@@ -676,7 +730,13 @@ def _run_workspace_inner(
                     job_config.get("stdout_log_path"),
                     job_config.get("stderr_log_path"),
                 )
-                notification_queue.enqueue(job_config, result=None, error=exc)
+                state.save()
+                notification_queue.enqueue(
+                    job_config,
+                    result=None,
+                    error=exc,
+                    transition=transition,
+                )
                 errors += 1
 
     summary_parts = [
@@ -695,6 +755,11 @@ def _run_workspace_inner(
 
     try:
         if errors:
+            if workspace.get("keep_failed_builds", False):
+                failed_dir = _archive_failed_workspace(run_stage_dir, workspace_base)
+                print(f"Preserved failed workspace in: {failed_dir}")
+                if workspace_span is not None:
+                    workspace_span.set_attribute("workspace.failed_preserved", True)
             if workspace_span is not None:
                 workspace_span.set_attribute("workspace.exit_code", 1)
             return 1
@@ -834,6 +899,15 @@ def _promote_workspace(staged_root: str, target_root: str) -> None:
         shutil.move(staged_root, target_root)
 
 
+def _archive_failed_workspace(staged_root: str, workspace_root: str) -> str:
+    failed_root = os.path.join(workspace_root, "failed")
+    os.makedirs(failed_root, exist_ok=True)
+    failed_epoch = _next_epoch_dir(failed_root)
+    failed_target = os.path.join(failed_root, failed_epoch)
+    _promote_workspace(staged_root, failed_target)
+    return failed_target
+
+
 def _release_lock(path: str) -> None:
     try:
         os.remove(path)
@@ -860,3 +934,9 @@ def _colorize(text: str, color: str) -> str:
     if not prefix:
         return text
     return f"{prefix}{text}{reset}"
+
+
+def _status_transition(previous: Any, current: str) -> str | None:
+    if previous == "error" and current == "ok":
+        return "failed_to_passing"
+    return None

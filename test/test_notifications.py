@@ -11,6 +11,7 @@ from src.notifications import (
     build_notification_chunks,
     chunk_notification_lines,
     format_job_notification_lines,
+    normalize_named_notifications,
 )
 
 
@@ -99,6 +100,49 @@ class TestNotificationHandler(unittest.TestCase):
         plugin = AppriseNotificationPlugin(lambda config: sender)
         plugin.send(queue)
         self.assertEqual(len(sender.calls), 1)
+
+    def test_notify_on_recovered_only(self):
+        sender = RecordingSender()
+        queue = NotificationQueue()
+        job_config = {
+            "name": "job-one",
+            "notifications": {
+                "name": "work_pushover",
+                "handler": "apprise",
+                "enabled": True,
+                "notify_on": ["recovered"],
+                "urls": ["pover://user@token"],
+            },
+        }
+        result = type(
+            "Result",
+            (),
+            {"updated": True, "changed": 1, "skipped": 0, "message": "ok"},
+        )
+        queue.enqueue(job_config, result=result, error=None, transition=None)
+        queue.enqueue(
+            job_config,
+            result=result,
+            error=None,
+            transition="failed_to_passing",
+        )
+        plugin = AppriseNotificationPlugin(lambda config: sender)
+        plugin.send(queue)
+        self.assertEqual(len(sender.calls), 1)
+        self.assertIn("transition: failed_to_passing", sender.calls[0]["body"])
+
+    def test_notify_on_must_be_list(self):
+        with self.assertRaises(ValueError):
+            normalize_named_notifications(
+                [
+                    {
+                        "name": "work_pushover",
+                        "handler": "apprise",
+                        "notify_on": "success",
+                        "urls": ["pover://user@token"],
+                    }
+                ]
+            )
 
 
 class TestNotificationOutputs(unittest.TestCase):

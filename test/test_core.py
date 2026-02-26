@@ -328,6 +328,54 @@ class TestStateStore(LoggedTestCase):
             self.assertIn("echo pre", calls)
             self.assertIn("echo post", calls)
 
+    def test_run_job_output_false_executes_command_without_assets(self):
+        class StaticPlugin(Plugin):
+            name = "static"
+
+            def list_resources(self, job, local_state):
+                raise AssertionError("list_resources should not run when output=false")
+
+            def fetch(self, resource, temp_path):
+                raise AssertionError("fetch should not run when output=false")
+
+        plugin = StaticPlugin()
+        job = {
+            "plugin": "static",
+            "name": "cron-like",
+            "output": False,
+            "command": "echo tick",
+            "stdout_log_path": None,
+            "stderr_log_path": None,
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            with mock.patch("subprocess.run") as mocked:
+                mocked.return_value = mock.Mock(returncode=0, stdout="tick\n", stderr="")
+                result = run_job(plugin, job, state, os.path.join(tmp, "downloads"))
+
+        self.assertFalse(result.updated)
+        self.assertEqual(result.message, "executed without output")
+        self.assertEqual(mocked.call_count, 1)
+
+    def test_run_job_output_false_requires_command(self):
+        class StaticPlugin(Plugin):
+            name = "static"
+
+            def list_resources(self, job, local_state):
+                raise AssertionError("list_resources should not run when output=false")
+
+            def fetch(self, resource, temp_path):
+                raise AssertionError("fetch should not run when output=false")
+
+        plugin = StaticPlugin()
+        job = {"plugin": "static", "output": False}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            with self.assertRaises(ValueError):
+                run_job(plugin, job, state, os.path.join(tmp, "downloads"))
+
     def test_run_job_version_compare_command_skips(self):
         """Skips when version compare command reports no change."""
         class StaticPlugin(Plugin):
@@ -472,8 +520,8 @@ class TestStateStore(LoggedTestCase):
             self.assertFalse(result.updated)
             self.assertEqual(result.skipped, 1)
 
-    def test_run_job_frequency_override_on_failure(self):
-        """Overrides frequency after failure when configured."""
+    def test_run_job_frequency_does_not_override_after_failure(self):
+        """Keeps normal frequency behavior even when last status was error."""
         class StaticPlugin(Plugin):
             name = "static"
 
@@ -494,11 +542,7 @@ class TestStateStore(LoggedTestCase):
                     handle.write("data")
 
         plugin = StaticPlugin()
-        job = {
-            "plugin": "static",
-            "frequency": "hour",
-            "frequency_on_failure": "minute",
-        }
+        job = {"plugin": "static", "frequency": "hour"}
         with tempfile.TemporaryDirectory() as tmp:
             state = StateStore(os.path.join(tmp, "state.json"))
             plugin_state = state.get_plugin_state("static")
@@ -506,10 +550,11 @@ class TestStateStore(LoggedTestCase):
             plugin_state.setdefault("last_status", {})["static:static"] = "error"
             with mock.patch("time.time", return_value=1061):
                 result = run_job(plugin, job, state, os.path.join(tmp, "downloads"))
-            self.assertTrue(result.updated)
+            self.assertFalse(result.updated)
+            self.assertEqual(result.skipped, 1)
             self.assertEqual(
                 plugin_state.get("last_status", {}).get("static:static"),
-                "ok",
+                "error",
             )
 
     def test_prune_versions_moves_to_graveyard(self):
