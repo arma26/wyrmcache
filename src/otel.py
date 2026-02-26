@@ -88,6 +88,10 @@ def init_otel(config: Dict[str, Any]) -> Any | None:
     return _TRACER
 
 
+def get_tracer() -> Any | None:
+    return _TRACER
+
+
 def start_span(
     tracer: Any | None,
     name: str,

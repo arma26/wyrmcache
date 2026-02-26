@@ -159,6 +159,7 @@ def _normalize_workspace_config(
         if "notifications" in job:
             raise ValueError("Job notifications are not supported; use global only")
         job_copy = dict(job)
+        _validate_job_config(job_copy)
         job_copy = _apply_plugin_config(job_copy, global_plugin_config)
         job_env = _normalize_env(job_copy.get("env"), merged_workspace_env)
         merged_env = _merge_env(merged_workspace_env, job_env)
@@ -218,6 +219,15 @@ def _validate_workspace_config(config: Dict[str, Any], index: int) -> None:
         )
     if "jobs" in config and not isinstance(config.get("jobs"), list):
         raise ValueError("Config jobs must be a list when provided")
+
+
+def _validate_job_config(config: Dict[str, Any]) -> None:
+    if "enabled" in config and not isinstance(config.get("enabled"), bool):
+        raise ValueError("Job enabled must be a boolean when provided")
+
+
+def _is_job_enabled(config: Dict[str, Any]) -> bool:
+    return config.get("enabled", True)
 
 
 def _normalize_artifacts(value: Any) -> List[str]:
@@ -565,7 +575,7 @@ def _run_workspace_inner(
         len("plugin"),
         max((len(job.get("plugin", "")) for job in jobs), default=6),
     ) + 1
-    status_width = max(len("status"), len("error")) + 1
+    status_width = max(len("status"), len("error"), len("skipped")) + 1
     updated_width = max(len("updated"), len("False")) + 1
     header = (
         f"{'job'.ljust(name_width)} "
@@ -585,6 +595,17 @@ def _run_workspace_inner(
         job_config["stdout_log_path"] = os.path.join(log_root, f"{job_name}.stdout.log")
         job_config["stderr_log_path"] = os.path.join(log_root, f"{job_name}.stderr.log")
         name = job_name
+        if not _is_job_enabled(job):
+            message = _colorize("Job disabled", "yellow")
+            print(
+                f"{name.ljust(name_width)} "
+                f"{''.ljust(plugin_width)} "
+                f"{'skipped'.ljust(status_width)} "
+                f"{'False'.ljust(updated_width)} "
+                f"{message}"
+            )
+            total_skipped += 1
+            continue
         plugin_name = job.get("plugin")
         if not plugin_name:
             print(_colorize(f"Job missing plugin: {name}", "red"), file=sys.stderr)

@@ -18,7 +18,7 @@ class GitHubReleasePlugin(Plugin):
         if not repo:
             raise ValueError("github_release plugin requires 'repo' like owner/name")
 
-        dest_dir = job.get("dest_dir", repo.replace("/", "-"))
+        dest_dir = job.get("dest_dir") or "."
         asset_regex = job.get("asset_regex")
         asset_pattern = re.compile(asset_regex) if asset_regex else None
 

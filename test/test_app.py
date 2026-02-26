@@ -1,3 +1,4 @@
+import io
 import os
 import tempfile
 import unittest
@@ -217,6 +218,23 @@ class TestLoadConfigFile(LoggedTestCase):
             with self.assertRaises(ValueError):
                 load_config_file(config_path)
 
+    def test_load_config_rejects_invalid_job_enabled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: disabled\n"
+                    "        enabled: maybe\n"
+                    "        plugin: shell\n"
+                    "        command: \"date -u +%s\"\n"
+                    "        version_command: \"date -u +%s\"\n"
+                    "        dest: shell/out.txt\n"
+                ),
+            )
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
+
 
 class TestConfigFile(LoggedTestCase):
     def test_config_requires_file(self):
@@ -241,6 +259,23 @@ class TestConfigFile(LoggedTestCase):
 
             with self.assertRaises(ValueError):
                 load_config_file(config_path)
+
+    def test_disabled_job_skips_without_plugin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: disabled-no-plugin\n"
+                    "        enabled: false\n"
+                ),
+            )
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(["--config", config_path])
+            self.assertEqual(exit_code, 0)
+            self.assertIn("Job disabled", stdout.getvalue())
 
 
 class TestLockfile(LoggedTestCase):

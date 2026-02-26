@@ -2,6 +2,7 @@ import os
 import stat
 import tempfile
 import unittest
+from contextlib import nullcontext
 from unittest import mock
 
 from src.core import StateStore, atomic_replace, download_to_temp, prune_versions
@@ -81,6 +82,49 @@ class TestStateStore(LoggedTestCase):
             state = StateStore(os.path.join(tmp, "state.json"))
             result = run_job(plugin, job, state, os.path.join(tmp, "downloads"))
             self.assertFalse(result.updated)
+
+    def test_run_job_creates_download_span_per_resource(self):
+        class StaticPlugin(Plugin):
+            name = "static"
+
+            def list_resources(self, job, local_state):
+                return ResourceListing(
+                    resources=[
+                        RemoteResource(
+                            key="res-1",
+                            relative_path="file-1.txt",
+                            remote_version="v1",
+                            local_version=None,
+                        ),
+                        RemoteResource(
+                            key="res-2",
+                            relative_path="file-2.txt",
+                            remote_version="v2",
+                            local_version=None,
+                        ),
+                    ]
+                )
+
+            def fetch(self, resource, temp_path):
+                with open(temp_path, "w", encoding="utf-8") as handle:
+                    handle.write(resource.key)
+
+        plugin = StaticPlugin()
+        job = {"plugin": "static"}
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            with mock.patch("src.core.get_tracer", return_value=object()), mock.patch(
+                "src.core.start_span", return_value=nullcontext()
+            ) as mock_span, mock.patch("time.time", return_value=1234):
+                result = run_job(plugin, job, state, os.path.join(tmp, "downloads"))
+
+        self.assertTrue(result.updated)
+        download_calls = [
+            call
+            for call in mock_span.call_args_list
+            if len(call.args) >= 2 and call.args[1] == "wyrmcache.download"
+        ]
+        self.assertEqual(len(download_calls), 2)
 
     def test_run_job_resolves_epoch_paths(self):
         """Uses epoch subdirectories for versioned downloads."""

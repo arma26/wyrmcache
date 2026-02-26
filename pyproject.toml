@@ -28,6 +28,7 @@ classifiers = [
 ]
 dependencies = [
   "apprise>=1.8.0",
+  "opentelemetry-instrumentation-logging>=0.60b1",
   "pyyaml>=6.0",
 ]
 

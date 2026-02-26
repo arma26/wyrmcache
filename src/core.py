@@ -10,6 +10,8 @@ import errno
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, List, Tuple
 
+from .otel import get_tracer, mark_span_error, start_span
+
 
 @dataclass
 class PluginResult:
@@ -441,81 +443,109 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
 
     updated = 0
     skipped = 0
+    tracer = get_tracer()
     for resource in listing.resources:
         local_version = resource.local_version or versions.get(resource.key)
-        abs_dest_path = resolve_resource_path(
-            job_config,
-            resource.relative_path,
-        )
-        base_root, relpath = _base_version_parts(
-            abs_dest_path,
-            job_config.get("base_output_dir"),
-            job_config.get("output_dir"),
-        )
-        if resource.remote_version is not None and local_version == resource.remote_version:
-            skipped += 1
-            continue
-
-        ensure_dir(os.path.dirname(abs_dest_path))
-        temp_root = job_config.get("temp_root")
-        job_name = job_config.get("name", job_config.get("plugin", "job"))
-        temp_path = download_to_temp(abs_dest_path, temp_root, job_name)
-        try:
-            plugin.fetch(resource, temp_path)
-        except Exception as exc:
-            raise RuntimeError(plugin.format_error(exc)) from exc
-
-        if _version_override_says_same(
-            job_config.get("version_compare_command"),
-            local_version,
-            resource.remote_version,
-            base_root,
-            relpath,
-            temp_path,
-            job_config.get("stdout_log_path"),
-            job_config.get("stderr_log_path"),
-            job_env,
-        ):
-            os.remove(temp_path)
-            skipped += 1
-            continue
-
-        updated_flag, final_path = finalize_download(
-            temp_path,
-            abs_dest_path,
-            job_config.get("keep_versions"),
-            base_root,
-            relpath,
-            allow_multiple_prunes=job_config.get("allow_multiple_prunes", False),
-            protected_versions=job_config.get("protected_versions"),
-        )
-        if updated_flag:
-            updated += 1
-            if final_path:
-                manifest_path = write_manifest(
-                    final_path,
+        with start_span(
+            tracer,
+            "wyrmcache.download",
+            {
+                "plugin.name": plugin.name,
+                "resource.key": resource.key,
+                "resource.relative_path": resource.relative_path,
+            },
+        ) as download_span:
+            try:
+                abs_dest_path = resolve_resource_path(
                     job_config,
-                    resource,
-                    plugin.name,
+                    resource.relative_path,
+                )
+                base_root, relpath = _base_version_parts(
+                    abs_dest_path,
+                    job_config.get("base_output_dir"),
+                    job_config.get("output_dir"),
+                )
+                if resource.remote_version is not None and local_version == resource.remote_version:
+                    if download_span is not None:
+                        download_span.set_attribute("download.updated", False)
+                        download_span.set_attribute("download.skipped", True)
+                        download_span.set_attribute("download.skip_reason", "version_match")
+                    skipped += 1
+                    continue
+
+                ensure_dir(os.path.dirname(abs_dest_path))
+                temp_root = job_config.get("temp_root")
+                job_name = job_config.get("name", job_config.get("plugin", "job"))
+                temp_path = download_to_temp(abs_dest_path, temp_root, job_name)
+                try:
+                    plugin.fetch(resource, temp_path)
+                except Exception as exc:
+                    raise RuntimeError(plugin.format_error(exc)) from exc
+
+                if _version_override_says_same(
+                    job_config.get("version_compare_command"),
                     local_version,
                     resource.remote_version,
-                )
-                make_read_only(final_path)
-                make_read_only(manifest_path)
-            prune_keep = job_config.get("prune_keep_versions")
-            if prune_keep:
-                prune_versions(
-                    job_config.get("version_root", os.path.dirname(abs_dest_path)),
-                    os.path.basename(abs_dest_path),
-                    prune_keep,
-                    allow_multiple=job_config.get("allow_multiple_prunes", False),
+                    base_root,
+                    relpath,
+                    temp_path,
+                    job_config.get("stdout_log_path"),
+                    job_config.get("stderr_log_path"),
+                    job_env,
+                ):
+                    os.remove(temp_path)
+                    if download_span is not None:
+                        download_span.set_attribute("download.updated", False)
+                        download_span.set_attribute("download.skipped", True)
+                        download_span.set_attribute("download.skip_reason", "version_compare")
+                    skipped += 1
+                    continue
+
+                updated_flag, final_path = finalize_download(
+                    temp_path,
+                    abs_dest_path,
+                    job_config.get("keep_versions"),
+                    base_root,
+                    relpath,
+                    allow_multiple_prunes=job_config.get("allow_multiple_prunes", False),
                     protected_versions=job_config.get("protected_versions"),
                 )
-        else:
-            skipped += 1
+                if updated_flag:
+                    updated += 1
+                    if final_path:
+                        manifest_path = write_manifest(
+                            final_path,
+                            job_config,
+                            resource,
+                            plugin.name,
+                            local_version,
+                            resource.remote_version,
+                        )
+                        make_read_only(final_path)
+                        make_read_only(manifest_path)
+                    prune_keep = job_config.get("prune_keep_versions")
+                    if prune_keep:
+                        prune_versions(
+                            job_config.get("version_root", os.path.dirname(abs_dest_path)),
+                            os.path.basename(abs_dest_path),
+                            prune_keep,
+                            allow_multiple=job_config.get("allow_multiple_prunes", False),
+                            protected_versions=job_config.get("protected_versions"),
+                        )
+                else:
+                    skipped += 1
 
-        if resource.remote_version is not None:
-            versions[resource.key] = resource.remote_version
+                if resource.remote_version is not None:
+                    versions[resource.key] = resource.remote_version
+                if download_span is not None:
+                    download_span.set_attribute("download.updated", updated_flag)
+                    download_span.set_attribute("download.skipped", not updated_flag)
+                    if final_path:
+                        download_span.set_attribute("download.final_path", final_path)
+            except Exception as exc:
+                if download_span is not None:
+                    mark_span_error(download_span, exc)
+                raise
 
     plugin_state["versions"] = versions
     _update_job_run_status(plugin_state, job_config, job_frequency, "ok")

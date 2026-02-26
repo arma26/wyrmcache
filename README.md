@@ -151,6 +151,7 @@ plugin_config:
     debug: true
   curl:
     user_agent: "Mozilla/5.0 ..."
+    timeout_seconds: 300
     curl_args: "--connect-timeout 5"
   html_index_wget_tar:
     user_agent: "Mozilla/5.0 ..."
@@ -217,6 +218,7 @@ workspaces:
       plugin: shell
     jobs:
       - name: epoch
+        enabled: true
         command: "date -u +%s"
         version_command: "date -u +%s"
         dest: shell/epoch.txt
@@ -238,6 +240,7 @@ workspaces:
       plugin: shell
     jobs:
       - name: hour
+        enabled: true
         command: "date -u +%H"
         version_command: "date -u +%H"
         dest: shell/hour.txt
@@ -251,6 +254,7 @@ workspaces:
 Jobs write into the shared staged workspace root (`temp_dir/<workspace-name>`)
 during execution, so jobs can pass outputs to downstream jobs in the same run.
 Relative `dest` paths are rooted at that shared workspace.
+Set `enabled: false` on a job to skip it explicitly; skipped jobs print `Job disabled`.
 
 ## Testing
 

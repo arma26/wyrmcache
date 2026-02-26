@@ -32,7 +32,15 @@ class CurlPlugin(Plugin):
         job_env = job.get("env")
         user_agent = str(job.get("user_agent") or "wyrmcache")
         curl_args = _normalize_curl_args(job.get("curl_args"))
-        remote_version = _fetch_etag(url, etag, job_env, user_agent, curl_args)
+        timeout_seconds = _normalize_timeout_seconds(job.get("timeout_seconds", 300))
+        remote_version = _fetch_etag(
+            url,
+            etag,
+            job_env,
+            user_agent,
+            curl_args,
+            timeout_seconds,
+        )
 
         resource = RemoteResource(
             key=resource_key,
@@ -44,6 +52,7 @@ class CurlPlugin(Plugin):
                 "env": job_env,
                 "user_agent": user_agent,
                 "curl_args": curl_args,
+                "timeout_seconds": timeout_seconds,
                 "stdout_log_path": job.get("stdout_log_path"),
                 "stderr_log_path": job.get("stderr_log_path"),
             },
@@ -55,13 +64,18 @@ class CurlPlugin(Plugin):
         cmd = ["curl", "-sS", "-L", "-A", resource.meta.get("user_agent", "wyrmcache")]
         cmd.extend(resource.meta.get("curl_args") or [])
         cmd.extend(["-o", temp_path, url])
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            check=False,
-            env=resource.meta.get("env"),
-        )
+        timeout_seconds = resource.meta.get("timeout_seconds", 300)
+        try:
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                check=False,
+                env=resource.meta.get("env"),
+                timeout=timeout_seconds,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"curl timed out after {timeout_seconds} seconds") from exc
         _append_log(resource.meta.get("stdout_log_path"), result.stdout)
         _append_log(resource.meta.get("stderr_log_path"), result.stderr)
         if result.returncode != 0:
@@ -102,6 +116,7 @@ def _fetch_etag(
     env: Optional[Dict[str, Any]],
     user_agent: str,
     curl_args: list[str],
+    timeout_seconds: float,
 ) -> Optional[str]:
     headers_path = _temp_headers_path()
     try:
@@ -110,13 +125,19 @@ def _fetch_etag(
         cmd.extend(["-D", headers_path, "-o", os.devnull, url])
         if etag:
             cmd.extend(["-H", f"If-None-Match: {etag}"])
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            check=False,
-            env=env,
-        )
+        try:
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                check=False,
+                env=env,
+                timeout=timeout_seconds,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(
+                f"curl HEAD timed out after {timeout_seconds} seconds"
+            ) from exc
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "curl failed")
         with open(headers_path, "r", encoding="utf-8") as handle:
@@ -159,3 +180,15 @@ def _normalize_curl_args(extra_args: Any) -> list[str]:
                 normalized.append(str(arg))
         return normalized
     return [str(extra_args)]
+
+
+def _normalize_timeout_seconds(timeout_seconds: Any) -> float:
+    if isinstance(timeout_seconds, bool):
+        raise ValueError("curl plugin timeout_seconds must be a positive number")
+    try:
+        normalized = float(timeout_seconds)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("curl plugin timeout_seconds must be a positive number") from exc
+    if normalized <= 0:
+        raise ValueError("curl plugin timeout_seconds must be a positive number")
+    return normalized

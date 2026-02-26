@@ -1,4 +1,5 @@
 import os
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -39,6 +40,68 @@ def _find_download(root: str, relative_path: str) -> str:
 
 
 class TestCurlPlugin(LoggedTestCase):
+    def test_curl_plugin_applies_timeout_seconds(self):
+        plugin = CurlPlugin()
+        job = {
+            "plugin": "curl",
+            "url": "https://example.com/file",
+            "dest": "file.txt",
+            "timeout_seconds": 12,
+        }
+
+        seen_timeouts = []
+
+        def _run(cmd, capture_output, text, **kwargs):
+            _ = capture_output, text
+            seen_timeouts.append(kwargs.get("timeout"))
+            if "-I" in cmd:
+                header_path = cmd[cmd.index("-D") + 1]
+                with open(header_path, "w", encoding="utf-8") as handle:
+                    handle.write("HTTP/1.1 200 OK\nETag: \"etag\"\n")
+                return mock.Mock(returncode=0, stderr="")
+            out_path = cmd[cmd.index("-o") + 1]
+            with open(out_path, "w", encoding="utf-8") as handle:
+                handle.write("payload")
+            return mock.Mock(returncode=0, stderr="")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("subprocess.run", side_effect=_run):
+                result = run_job(plugin, job, state, downloads)
+            self.assertTrue(result.updated)
+
+        self.assertEqual(seen_timeouts, [12, 12])
+
+    def test_curl_plugin_timeout_raises_runtime_error(self):
+        plugin = CurlPlugin()
+        job = {
+            "plugin": "curl",
+            "url": "https://example.com/file",
+            "dest": "file.txt",
+            "timeout_seconds": 5,
+        }
+
+        def _run(cmd, capture_output, text, **kwargs):
+            _ = capture_output, text, kwargs
+            if "-I" in cmd:
+                header_path = cmd[cmd.index("-D") + 1]
+                with open(header_path, "w", encoding="utf-8") as handle:
+                    handle.write("HTTP/1.1 200 OK\nETag: \"etag\"\n")
+                return mock.Mock(returncode=0, stderr="")
+            raise subprocess.TimeoutExpired(cmd=cmd, timeout=5)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("subprocess.run", side_effect=_run):
+                with self.assertRaises(RuntimeError) as ctx:
+                    run_job(plugin, job, state, downloads)
+
+        self.assertIn("timed out after 5.0 seconds", str(ctx.exception))
+
     def test_curl_plugin_applies_user_agent_and_curl_args(self):
         plugin = CurlPlugin()
         job = {

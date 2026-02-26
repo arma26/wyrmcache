@@ -151,6 +151,7 @@ workspaces:
   - name: ember-lark
     jobs:
       - name: example-job
+        enabled: true # optional, defaults to true; set false to skip the job
         plugin: curl # optional if job_defaults provides it
         keep_versions: 3 # optional, overrides default
         allow_multiple_prunes: false # optional, overrides default
@@ -223,6 +224,7 @@ Each notification handler supports:
     url: https://example.com/file.txt
     dest: example/file.txt # optional, defaults to URL basename
     dest_dir: curl-job # optional, prepends to dest
+    timeout_seconds: 300 # optional, defaults to 300
     user_agent: "Mozilla/5.0 ..."
     curl_args: "--connect-timeout 5 --retry 2"
 
@@ -231,7 +233,7 @@ Each notification handler supports:
     plugin: github_release
     repo: owner/repo
     asset_regex: '\.zip$' # optional, filter asset names
-    dest_dir: releases/owner-repo # optional, defaults to repo name
+    dest_dir: releases/owner-repo # optional, defaults to workspace root (.)
 
   # shell plugin
   - name: shell-job

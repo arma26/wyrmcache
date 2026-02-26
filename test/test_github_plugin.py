@@ -42,6 +42,47 @@ def _find_download(root: str, relative_path: str) -> str:
 
 
 class TestGitHubReleasePlugin(LoggedTestCase):
+    def test_github_plugin_defaults_dest_dir_to_workspace_root(self):
+        plugin = GitHubReleasePlugin()
+        job = {
+            "plugin": "github_release",
+            "repo": "owner/repo",
+            "asset_regex": "\\.zip$",
+        }
+
+        release_payload = {
+            "id": 10,
+            "assets": [
+                {
+                    "name": "tool.zip",
+                    "updated_at": "2024-01-01T00:00:00Z",
+                    "browser_download_url": "https://example.com/tool.zip",
+                }
+            ],
+        }
+
+        def fake_urlopen(request, timeout=30):
+            url = request.full_url
+            if url.endswith("/releases"):
+                body = json.dumps([release_payload]).encode("utf-8")
+                return FakeResponse(body, headers={"ETag": '"etag"'})
+            return FakeResponse(b"content")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen), mock.patch(
+                "time.time", return_value=1000
+            ):
+                result = run_job(plugin, job, state, downloads)
+
+            self.assertTrue(result.updated)
+            self.assertTrue(
+                os.path.exists(os.path.join(downloads, "github_release", "1000", "tool.zip"))
+            )
+
     def test_github_plugin_downloads_assets(self):
         """Downloads release assets and updates state."""
         plugin = GitHubReleasePlugin()
