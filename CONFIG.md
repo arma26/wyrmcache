@@ -1,5 +1,7 @@
 # Config Reference
 
+For inheritance/precedence behavior and scope exceptions, see [docs/SCOPES.md](docs/SCOPES.md).
+
 ## CLI flags
 
 - `--config PATH`: path to config file (default: `config.yaml`)
@@ -128,6 +130,7 @@ Each workspace entry is a YAML mapping with required keys:
 Optional keys:
 
 - `env` (optional)
+- `env_file` (optional): path to a dotenv-style file for workspace env overrides.
 - `allow_multiple_prunes` (default: false)
 - `frequency` (optional): default frequency for jobs in this workspace.
 - `timeout` (optional): default timeout for jobs in this workspace.
@@ -142,6 +145,7 @@ Workspace settings:
 workspaces:
   - name: ember-lark
     enabled: true # optional, defaults to true; set false to skip the workspace
+    env_file: ./workspace.env # optional; relative to config file path
     env:
       REGION: west
     artifacts:
@@ -160,6 +164,10 @@ workspaces:
 promotes to `workspace_root/<workspace-name>/<epoch>/` only when those hashes
 change versus the latest promoted epoch. If no artifacts are configured, every
 successful run is promoted.
+
+`env_file` values are loaded on top of inherited global environment, so keys in
+the workspace env file override global values while all other global keys remain
+available. Precedence is: job `env` > workspace `env` > workspace `env_file` > global `env`.
 ```
 
 ## Job settings

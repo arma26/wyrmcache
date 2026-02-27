@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import sys
+import sysconfig
 import time
 from typing import Any, Dict, List
 import atexit
@@ -76,6 +77,7 @@ def load_config_file(path: str) -> Dict[str, Any]:
     )
 
     workspaces = []
+    config_dir = os.path.dirname(os.path.abspath(path))
     for index, workspace in enumerate(data["workspaces"]):
         workspaces.append(
             _normalize_workspace_config(
@@ -86,6 +88,7 @@ def load_config_file(path: str) -> Dict[str, Any]:
                 plugin_config,
                 global_job_defaults,
                 index,
+                config_dir,
             )
         )
 
@@ -147,6 +150,7 @@ def _normalize_workspace_config(
     global_plugin_config: Dict[str, Dict[str, Any]],
     global_job_defaults: Dict[str, Any],
     index: int,
+    config_dir: str,
 ) -> Dict[str, Any]:
     if not isinstance(workspace, dict):
         raise ValueError(f"Workspace {index} must be a mapping")
@@ -155,7 +159,13 @@ def _normalize_workspace_config(
         raise ValueError("Workspace notifications are not supported; use global only")
 
     workspace_env = _normalize_env(workspace.get("env"), base_env)
-    merged_workspace_env = _merge_env(global_env, workspace_env)
+    workspace_env_file = _load_env_file(
+        workspace.get("env_file"),
+        config_dir,
+        _merge_env(base_env, workspace_env),
+    )
+    merged_workspace_env = _merge_env(global_env, workspace_env_file)
+    merged_workspace_env = _merge_env(merged_workspace_env, workspace_env)
 
     workspace_job_defaults = workspace.get("job_defaults", {})
     if workspace_job_defaults is None:
@@ -260,6 +270,8 @@ def _validate_workspace_config(config: Dict[str, Any], index: int) -> None:
         )
     if "jobs" in config and not isinstance(config.get("jobs"), list):
         raise ValueError("Config jobs must be a list when provided")
+    if "env_file" in config and not isinstance(config.get("env_file"), str):
+        raise ValueError("Workspace env_file must be a string when provided")
     if "keep_failed_builds" in config and not isinstance(
         config.get("keep_failed_builds"), bool
     ):
@@ -497,6 +509,47 @@ def _normalize_env(value: Any, base_env: Dict[str, str]) -> Dict[str, str]:
     return normalized
 
 
+def _load_env_file(
+    env_file: Any,
+    config_dir: str,
+    interpolation_env: Dict[str, str],
+) -> Dict[str, str]:
+    if env_file is None:
+        return {}
+    if not isinstance(env_file, str):
+        raise ValueError("Workspace env_file must be a string when provided")
+    expanded_path = _interpolate_string(env_file, interpolation_env)
+    path = expanded_path
+    if not os.path.isabs(path):
+        path = os.path.join(config_dir, path)
+    if not os.path.exists(path):
+        raise ValueError(f"Workspace env_file not found: {path}")
+    if os.path.isdir(path):
+        raise ValueError(f"Workspace env_file must be a file: {path}")
+    parsed: Dict[str, str] = {}
+    with open(path, "r", encoding="utf-8") as handle:
+        for raw_line in handle:
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            if "=" not in line:
+                continue
+            key, raw_value = line.split("=", 1)
+            key = key.strip()
+            if not key:
+                continue
+            value = raw_value.strip()
+            if len(value) >= 2 and (
+                (value[0] == '"' and value[-1] == '"')
+                or (value[0] == "'" and value[-1] == "'")
+            ):
+                value = value[1:-1]
+            parsed[key] = _interpolate_string(value, _merge_env(interpolation_env, parsed))
+    return parsed
+
+
 def _merge_env(base: Dict[str, str], override: Dict[str, str]) -> Dict[str, str]:
     merged = dict(base)
     merged.update(override)
@@ -570,7 +623,29 @@ def main(argv: list[str] | None = None) -> int:
         metavar=("WORKSPACE", "SOURCE_DIR"),
         help="Seed a workspace epoch from existing files in SOURCE_DIR",
     )
+    parser.add_argument(
+        "--man",
+        action="store_true",
+        help="Show CLI manpage location and usage, then exit",
+    )
+    parser.add_argument(
+        "--man-config",
+        action="store_true",
+        help="Show config manpage location and usage, then exit",
+    )
+    parser.add_argument(
+        "--man-plugins",
+        action="store_true",
+        help="Show plugin manpage location and plugin docs path, then exit",
+    )
     args = parser.parse_args(argv)
+    if args.man or args.man_config or args.man_plugins:
+        _print_manpage_help(
+            show_cli=args.man,
+            show_config=args.man_config,
+            show_plugins=args.man_plugins,
+        )
+        return 0
 
     if args.lock and args.unlock:
         print(_colorize("Cannot use --lock and --unlock together", "red"), file=sys.stderr)
@@ -621,6 +696,28 @@ def main(argv: list[str] | None = None) -> int:
         trace_id, _ = run_ids
         print(f"Trace ID: {trace_id}")
     return exit_code
+
+
+def _print_manpage_help(show_cli: bool, show_config: bool, show_plugins: bool) -> None:
+    data_root = sysconfig.get_path("data")
+    if show_cli:
+        cli_path = os.path.join(data_root, "share", "man", "man1", "wyrmcache.1")
+        print("CLI manpage:")
+        print(f"  man wyrmcache")
+        print(f"  Installed path: {cli_path}")
+    if show_config:
+        config_path = os.path.join(data_root, "share", "man", "man5", "wyrmcache-config.5")
+        print("Config manpage:")
+        print("  man 5 wyrmcache-config")
+        print(f"  Installed path: {config_path}")
+    if show_plugins:
+        plugin_path = os.path.join(data_root, "share", "man", "man7", "wyrmcache-plugins.7")
+        plugin_docs_path = os.path.join(data_root, "share", "doc", "wyrmcache", "plugins")
+        print("Plugins manpage:")
+        print("  man 7 wyrmcache-plugins")
+        print(f"  Installed path: {plugin_path}")
+        print("Plugin markdown docs:")
+        print(f"  Installed path: {plugin_docs_path}")
 
 
 def _run_workspace(

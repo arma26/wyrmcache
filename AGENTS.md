@@ -36,6 +36,19 @@
 - Preserve and extend scenario-based tests as the main contract for queue behavior and regression safety.
 - Use `unittest` with direct assertions and descriptive test docstrings.
 
+## Maintainer Preferences For This Repo
+
+- Treat wheel installation as a first-class user path. Do not assume users cloned the repo.
+- Ship documentation with the wheel:
+  - install manpages under `share/man/*`
+  - install Markdown docs under `share/doc/wyrmcache/` (including `plugins/`)
+- Keep Markdown as canonical docs source and generate manpages from Markdown during release/build checks.
+- Manpages should provide an explicit reading path (entry page + docs map + plugin index) so users can navigate offline.
+- CLI docs/help should point to installed documentation paths, not repository-relative paths.
+- Keep OpenTelemetry usable immediately from wheel installs (OTel dependencies included in package runtime deps).
+- Prefer safe defaults for file/state operations and require explicit opt-in for destructive behavior.
+- Continue using `jj`; run `jj status` after making repository changes.
+
 ## Testing Guidelines
 
 - No testing framework or coverage requirements are defined yet.

@@ -46,7 +46,12 @@ jobs:
           python-version-file: ".python-version"
 
       - name: Build wheel
-        run: uv run --with build python -m build --wheel
+        run: |
+          uv run --with pypandoc-binary python scripts/generate_manpages.py
+          uv run --with build python -m build --wheel
+
+      - name: Verify manpages are packaged in wheel
+        run: python scripts/check_wheel_manpages.py
 
       - name: Install wheel in clean venv
         run: |
@@ -54,6 +59,26 @@ jobs:
           . .wheel-venv/bin/activate
           python -m pip install --upgrade pip
           python -m pip install dist/*.whl
+
+      - name: Verify installed manpages
+        run: |
+          . .wheel-venv/bin/activate
+          python - <<'PY'
+          import pathlib
+          import sys
+          import sysconfig
+          data_root = pathlib.Path(sysconfig.get_path("data"))
+          required = [
+              data_root / "share" / "man" / "man1" / "wyrmcache.1",
+              data_root / "share" / "man" / "man5" / "wyrmcache-config.5",
+          ]
+          missing = [str(path) for path in required if not path.exists()]
+          if missing:
+              print("Missing installed manpages:", file=sys.stderr)
+              for item in missing:
+                  print(f"  - {item}", file=sys.stderr)
+              raise SystemExit(1)
+          PY
 
       - name: Run tests against installed wheel
         run: |

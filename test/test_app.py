@@ -150,6 +150,61 @@ class TestLoadConfigFile(LoggedTestCase):
         self.assertEqual(job["env"]["SITE"], "job")
         self.assertEqual(job["dest"], "job")
 
+    def test_workspace_env_file_overrides_global_and_inherits_other_vars(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file_path = os.path.join(tmp, "workspace.env")
+            with open(env_file_path, "w", encoding="utf-8") as handle:
+                handle.write("SITE=workspace-file\n")
+                handle.write("ONLY_FILE=${ROOT}/file\n")
+            config_path = _write_config_file(
+                tmp,
+                global_env_yaml="env:\n  SITE: global\n  ROOT: root-value\n",
+                workspace_extra_yaml=f"    env_file: {env_file_path}\n",
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: spider\n"
+                    "        plugin: shell\n"
+                    "        dest: ${SITE}/${ROOT}/${ONLY_FILE}\n"
+                ),
+            )
+            data = load_config_file(config_path)
+
+        job = data["workspaces"][0]["jobs"][0]
+        self.assertEqual(job["env"]["SITE"], "workspace-file")
+        self.assertEqual(job["env"]["ROOT"], "root-value")
+        self.assertEqual(job["env"]["ONLY_FILE"], "root-value/file")
+        self.assertEqual(job["dest"], "workspace-file/root-value/root-value/file")
+
+    def test_workspace_env_file_path_resolves_relative_to_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file_path = os.path.join(tmp, "workspace.env")
+            with open(env_file_path, "w", encoding="utf-8") as handle:
+                handle.write("SITE=workspace-file\n")
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml="    env_file: workspace.env\n",
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: spider\n"
+                    "        plugin: shell\n"
+                    "        dest: ${SITE}\n"
+                ),
+            )
+            data = load_config_file(config_path)
+
+        job = data["workspaces"][0]["jobs"][0]
+        self.assertEqual(job["dest"], "workspace-file")
+
+    def test_workspace_env_file_missing_raises_value_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml="    env_file: missing.env\n",
+                jobs_yaml="    jobs: []\n",
+            )
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
+
     def test_normalize_config_does_not_mutate_jobs(self):
         """Keeps the original job mappings unchanged."""
         config = {
@@ -446,6 +501,30 @@ class TestLoadConfigFile(LoggedTestCase):
 
 
 class TestConfigFile(LoggedTestCase):
+    def test_main_man_flag_prints_cli_manpage_info(self):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+            exit_code = app_main(["--man"])
+        self.assertEqual(exit_code, 0)
+        output = stdout.getvalue()
+        self.assertIn("CLI manpage:", output)
+        self.assertIn("man wyrmcache", output)
+        self.assertIn("share/man/man1/wyrmcache.1", output)
+        self.assertEqual(stderr.getvalue(), "")
+
+    def test_main_man_config_flag_prints_config_manpage_info(self):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+            exit_code = app_main(["--man-config"])
+        self.assertEqual(exit_code, 0)
+        output = stdout.getvalue()
+        self.assertIn("Config manpage:", output)
+        self.assertIn("man 5 wyrmcache-config", output)
+        self.assertIn("share/man/man5/wyrmcache-config.5", output)
+        self.assertEqual(stderr.getvalue(), "")
+
     def test_config_requires_file(self):
         """Errors when --config points at a directory."""
         with tempfile.TemporaryDirectory() as tmp:

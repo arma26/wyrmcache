@@ -79,6 +79,36 @@ python -m src --config quickstart.yaml
 ls -R downloads/quickstart
 ```
 
+6. Verify local manpages installed from wheel.
+
+```bash
+wyrmcache --man
+wyrmcache --man-config
+```
+
+## Manpages (if you have never used `man`)
+
+1. Open a page:
+
+```bash
+man wyrmcache
+man 5 wyrmcache-config
+man 7 wyrmcache-plugins
+```
+
+2. Navigate:
+- Press `Space` for next page.
+- Press `b` for previous page.
+- Press `/` then a word to search.
+- Press `n` for next search match.
+- Press `q` to quit.
+
+3. Find pages by keyword:
+
+```bash
+man -k wyrmcache
+```
+
 ## What you get after first run
 
 - A promoted epoch directory under `downloads/quickstart/<epoch>/`.
@@ -154,6 +184,12 @@ Full setup and env vars: [docs/OTEL.md](docs/OTEL.md)
 ## Where to go deeper
 
 - Full config reference: [CONFIG.md](CONFIG.md)
+- Config scope rules and exceptions: [docs/SCOPES.md](docs/SCOPES.md)
 - Plugin docs index: [docs/plugins/README.md](docs/plugins/README.md)
 - Additional runnable examples: `test/configs/`
 - Release + CI workflows: `.github/workflows/`
+
+## Manpage sources
+
+- Canonical manpage sources are Markdown files in `docs/man/*.md`.
+- Release generation writes `docs/man/wyrmcache.1` and `docs/man/wyrmcache-config.5` from those Markdown files.

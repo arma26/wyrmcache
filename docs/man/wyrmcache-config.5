@@ -1,0 +1,62 @@
+.TH WYRMCACHE-CONFIG 5 "February 2026" "wyrmcache" "File Formats"
+.SH NAME
+wyrmcache-config \- YAML configuration format for wyrmcache
+.SH SYNOPSIS
+\fBconfig.yaml\fR with required global keys and a \fBworkspaces\fR list.
+.SH DESCRIPTION
+Wyrmcache reads one YAML config that defines global paths, environment defaults, and one or more workspaces containing jobs.
+.SH REQUIRED GLOBAL KEYS
+.TP
+\fBworkspace_root\fR
+Final promoted output root.
+.TP
+\fBstate_dir\fR
+Persistent state root.
+.TP
+\fBtemp_dir\fR
+Workspace staging root.
+.TP
+\fBworkspaces\fR
+List of workspace mappings.
+.SH WORKSPACE KEYS
+.TP
+\fBname\fR
+Workspace identifier.
+.TP
+\fBenabled\fR
+Optional boolean. If false, workspace jobs are skipped and itemized.
+.TP
+\fBenv\fR, \fBenv_file\fR
+Workspace environment values and optional dotenv file.
+.TP
+\fBfrequency\fR, \fBtimeout\fR, \fBkeep_failed_builds\fR
+Workspace-level defaults inherited by jobs where applicable.
+.TP
+\fBjobs\fR
+List of job mappings.
+.SH JOB KEYS
+.TP
+\fBplugin\fR
+Plugin name (for example: curl, github_release, git, shell, file_copy, file_move).
+.TP
+\fBenabled\fR, \fBoutput\fR
+Execution and output controls.
+.TP
+\fBfrequency\fR, \fBtimeout\fR, \fBfailed_retry\fR
+Scheduling and retry behavior.
+.TP
+\fBdest\fR, \fBdest_dir\fR, \fBcwd\fR
+Output and execution path controls (plugin-dependent).
+.SH PRECEDENCE
+Default precedence is:
+.PP
+job > workspace > global > built-in default
+.PP
+Environment precedence is:
+.PP
+job.env > workspace.env > workspace.env_file > global.env > process env
+.SH EXCEPTIONS
+Some values are not inherited normally. See \fBdocs/SCOPES.md\fR for exact exception behavior, including notifications, artifacts, disable_versioning, and runtime lock controls.
+.SH SEE ALSO
+.BR wyrmcache (1),
+.BR CONFIG.md

@@ -1,0 +1,67 @@
+---
+title: wyrmcache
+section: 1
+header: User Commands
+date: February 2026
+---
+
+# NAME
+
+wyrmcache - versioned offline asset runner with plugin jobs
+
+# SYNOPSIS
+
+**wyrmcache**
+\[**--config** PATH\]
+\[**--allow-multiple-prunes**\]
+\[**--ignore-lockfile**\]
+\[**--lock** \| **--unlock**\]
+\[**--debug-job-logs** off\|on-error\|always\]
+\[**--import-assets** WORKSPACE SOURCE_DIR\]
+\[**--man**\]
+\[**--man-config**\]
+
+# DESCRIPTION
+
+**wyrmcache** executes workspace jobs, stages outputs, and promotes versioned epochs when configured artifacts change.
+
+# OPTIONS
+
+**--config** PATH
+: Path to the YAML config file. Default: *config.yaml*.
+
+**--allow-multiple-prunes**
+: Allow pruning more than one version in a single run.
+
+**--ignore-lockfile**
+: Ignore an existing run lockfile.
+
+**--lock**
+: Create a manual lockfile and exit.
+
+**--unlock**
+: Remove a manual lockfile and exit.
+
+**--debug-job-logs** off\|on-error\|always
+: Print per-job stdout/stderr logs to stderr.
+
+**--import-assets** WORKSPACE SOURCE_DIR
+: Import local files into workspace staging/promotion using artifact and asset filters.
+
+**--man**
+: Print CLI manpage command and installed path, then exit.
+
+**--man-config**
+: Print config manpage command and installed path, then exit.
+
+# FILES
+
+**CONFIG.md**
+: Extended config reference in the project.
+
+**docs/SCOPES.md**
+: Scope inheritance and exception reference.
+
+# SEE ALSO
+
+**wyrmcache-config**(5)

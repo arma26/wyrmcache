@@ -1,0 +1,52 @@
+.TH WYRMCACHE 1 "February 2026" "wyrmcache" "User Commands"
+.SH NAME
+wyrmcache \- versioned offline asset runner with plugin jobs
+.SH SYNOPSIS
+.B wyrmcache
+[\fB\-\-config\fR PATH]
+[\fB\-\-allow\-multiple\-prunes\fR]
+[\fB\-\-ignore\-lockfile\fR]
+[\fB\-\-lock\fR | \fB\-\-unlock\fR]
+[\fB\-\-debug\-job\-logs\fR off|on-error|always]
+[\fB\-\-import\-assets\fR WORKSPACE SOURCE_DIR]
+[\fB\-\-man\fR]
+[\fB\-\-man\-config\fR]
+.SH DESCRIPTION
+\fBwyrmcache\fR executes workspace jobs, stages outputs, and promotes versioned epochs when configured artifacts change.
+.SH OPTIONS
+.TP
+\fB\-\-config\fR PATH
+Path to the YAML config file. Default: \fIconfig.yaml\fR.
+.TP
+\fB\-\-allow\-multiple\-prunes\fR
+Allow pruning more than one version in a single run.
+.TP
+\fB\-\-ignore\-lockfile\fR
+Ignore an existing run lockfile.
+.TP
+\fB\-\-lock\fR
+Create a manual lockfile and exit.
+.TP
+\fB\-\-unlock\fR
+Remove a manual lockfile and exit.
+.TP
+\fB\-\-debug\-job\-logs\fR off|on-error|always
+Print per-job stdout/stderr logs to stderr.
+.TP
+\fB\-\-import\-assets\fR WORKSPACE SOURCE_DIR
+Import local files into workspace staging/promotion using artifact and asset filters.
+.TP
+\fB\-\-man\fR
+Print CLI manpage command and installed path, then exit.
+.TP
+\fB\-\-man\-config\fR
+Print config manpage command and installed path, then exit.
+.SH FILES
+.TP
+\fBCONFIG.md\fR
+Extended config reference in the project.
+.TP
+\fBdocs/SCOPES.md\fR
+Scope inheritance and exception reference.
+.SH SEE ALSO
+.BR wyrmcache-config (5)

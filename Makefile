@@ -51,8 +51,10 @@ release-clean:
 
 release-check:
 	$(MAKE) release-clean
+	uv run --with pypandoc-binary python scripts/generate_manpages.py
 	uv run --with build --with twine python -m build --sdist --wheel
 	uv run --with twine python -m twine check dist/*
+	python scripts/check_wheel_manpages.py
 
 release-check-clean:
 	$(MAKE) release-check

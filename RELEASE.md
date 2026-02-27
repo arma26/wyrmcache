@@ -18,11 +18,13 @@ This document defines the minimum steps to cut a public release safely.
    ```
 2. Build distribution artifacts for publish (this recreates `dist/` after cleanup):
    ```bash
+   uv run --with pypandoc-binary python scripts/generate_manpages.py
    uv run --with build python -m build --sdist --wheel
    ```
 3. Validate package metadata and artifacts:
    ```bash
    uv run --with twine python -m twine check dist/*
+   python scripts/check_wheel_manpages.py
    ```
 4. Create and push a version tag:
    ```bash
