@@ -3,3 +3,32 @@ codex = "latest"
 
 [env]
   _.file = ".env.local"
+
+[tasks.install-wheel]
+description = "Install the latest wyrmcache wheel from GitHub Releases into the active environment"
+run = """
+set -euo pipefail
+mkdir -p .tmp/wheels
+rm -f .tmp/wheels/*.whl
+gh release download --repo arma26/wyrmcache --pattern '*.whl' --dir .tmp/wheels
+uv pip install .tmp/wheels/*.whl
+"""
+
+[tasks.quickstart-config]
+description = "Write a minimal quickstart.yaml that runs immediately"
+run = """
+cat > quickstart.yaml <<'YAML'
+workspace_root: ./downloads
+state_dir: ./.state
+temp_dir: ./.state/tmp
+workspaces:
+  - name: quickstart
+    job_defaults:
+      plugin: shell
+    jobs:
+      - name: now
+        command: "date -u"
+        version_command: "date -u +%s"
+        dest: quickstart/now.txt
+YAML
+"""

@@ -24,6 +24,35 @@ jobs:
         with:
           python-version-file: ".python-version"
 
+      - name: Stamp package version from tag
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME:-}"
+          if [[ "$TAG" == v* ]]; then
+            VERSION="${TAG#v}"
+            python - "$VERSION" <<'PY'
+import pathlib
+import re
+import sys
+
+version = sys.argv[1]
+path = pathlib.Path("pyproject.toml")
+text = path.read_text(encoding="utf-8")
+updated = re.sub(
+    r'(?m)^version\s*=\s*"[^"]+"$',
+    f'version = "{version}"',
+    text,
+    count=1,
+)
+if updated == text:
+    raise SystemExit("Could not locate project version in pyproject.toml")
+path.write_text(updated, encoding="utf-8")
+print(f"Stamped project version: {version}")
+PY
+          else
+            echo "Ref '$TAG' is not a version tag, leaving pyproject version unchanged"
+          fi
+
       - name: Build wheel
         run: uv run --with build python -m build --wheel
 

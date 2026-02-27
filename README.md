@@ -34,6 +34,12 @@ source .venv/bin/activate
 uv pip install dist/wyrmcache-*.whl
 ```
 
+Or install the latest release wheel directly:
+
+```bash
+mise run install-wheel
+```
+
 3. Create `quickstart.yaml`.
 
 ```bash
@@ -51,6 +57,12 @@ workspaces:
         version_command: "date -u +%s"
         dest: quickstart/now.txt
 YAML
+```
+
+Shortcut:
+
+```bash
+mise run quickstart-config
 ```
 
 4. Run it.
