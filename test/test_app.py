@@ -18,6 +18,7 @@ def _write_config_file(
     name: str = WORKSPACE_NAME,
     jobs_yaml: str = "    jobs: []\n",
     state_dir: str | None = None,
+    global_extra_yaml: str | None = None,
     global_env_yaml: str | None = None,
     workspace_env_yaml: str | None = None,
     notifications_yaml: str | None = None,
@@ -34,6 +35,8 @@ def _write_config_file(
         handle.write(f"workspace_root: {workspace_root}\n")
         handle.write(f"state_dir: {state_dir}\n")
         handle.write(f"temp_dir: {temp_dir}\n")
+        if global_extra_yaml:
+            handle.write(global_extra_yaml)
         if global_env_yaml:
             handle.write(global_env_yaml)
         if notifications_yaml:
@@ -214,6 +217,85 @@ class TestLoadConfigFile(LoggedTestCase):
             config_path = _write_config_file(
                 tmp,
                 otel_yaml="otel: invalid\n",
+            )
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
+
+    def test_load_config_applies_global_frequency_to_jobs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                global_extra_yaml="frequency: 2 days\n",
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: task\n"
+                    "        plugin: shell\n"
+                    "        command: \"date -u +%s\"\n"
+                    "        dest: shell/out.txt\n"
+                ),
+            )
+            data = load_config_file(config_path)
+        job = data["workspaces"][0]["jobs"][0]
+        self.assertEqual(job["frequency"], "2 days")
+
+    def test_load_config_workspace_frequency_overrides_global(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                global_extra_yaml="frequency: day\n",
+                workspace_extra_yaml="    frequency: hour\n",
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: task\n"
+                    "        plugin: shell\n"
+                    "        command: \"date -u +%s\"\n"
+                    "        dest: shell/out.txt\n"
+                ),
+            )
+            data = load_config_file(config_path)
+        job = data["workspaces"][0]["jobs"][0]
+        self.assertEqual(job["frequency"], "hour")
+
+    def test_load_config_job_frequency_overrides_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml="    frequency: hour\n",
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: task\n"
+                    "        plugin: shell\n"
+                    "        frequency: week\n"
+                    "        command: \"date -u +%s\"\n"
+                    "        dest: shell/out.txt\n"
+                ),
+            )
+            data = load_config_file(config_path)
+        job = data["workspaces"][0]["jobs"][0]
+        self.assertEqual(job["frequency"], "week")
+
+    def test_load_config_applies_workspace_timeout_to_jobs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml="    timeout: minute\n",
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: task\n"
+                    "        plugin: curl\n"
+                    "        url: https://example.com/file\n"
+                    "        dest: file.txt\n"
+                ),
+            )
+            data = load_config_file(config_path)
+        job = data["workspaces"][0]["jobs"][0]
+        self.assertEqual(job["timeout"], "minute")
+
+    def test_load_config_rejects_invalid_global_keep_failed_builds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                global_extra_yaml="keep_failed_builds: maybe\n",
             )
             with self.assertRaises(ValueError):
                 load_config_file(config_path)
@@ -415,6 +497,80 @@ class TestConfigFile(LoggedTestCase):
             self.assertEqual(exit_code, 0)
             self.assertEqual(mocked_run_job.call_count, 2)
             self.assertIn("Retrying job after failure (1/1)", stderr.getvalue())
+
+    def test_import_assets_applies_workspace_and_job_filters(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            import_dir = os.path.join(tmp, "import")
+            os.makedirs(os.path.join(import_dir, "releases"), exist_ok=True)
+            os.makedirs(os.path.join(import_dir, "other"), exist_ok=True)
+            with open(os.path.join(import_dir, "releases", "app.zip"), "w", encoding="utf-8") as handle:
+                handle.write("zip")
+            with open(os.path.join(import_dir, "releases", "notes.txt"), "w", encoding="utf-8") as handle:
+                handle.write("txt")
+            with open(os.path.join(import_dir, "other", "other.zip"), "w", encoding="utf-8") as handle:
+                handle.write("zip")
+
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    artifacts:\n"
+                    "      - releases/**/*.zip\n"
+                ),
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: release-assets\n"
+                    "        plugin: github_release\n"
+                    "        repo: owner/repo\n"
+                    "        asset_regex: '\\.zip$'\n"
+                ),
+            )
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(
+                    [
+                        "--config",
+                        config_path,
+                        "--import-assets",
+                        WORKSPACE_NAME,
+                        import_dir,
+                    ]
+                )
+
+            self.assertEqual(exit_code, 0)
+            workspace_root = os.path.join(tmp, "downloads", WORKSPACE_NAME)
+            epochs = [
+                name
+                for name in os.listdir(workspace_root)
+                if name.isdigit() and os.path.isdir(os.path.join(workspace_root, name))
+            ]
+            self.assertEqual(len(epochs), 1)
+            epoch_dir = os.path.join(workspace_root, epochs[0])
+            self.assertTrue(os.path.exists(os.path.join(epoch_dir, "releases", "app.zip")))
+            self.assertFalse(os.path.exists(os.path.join(epoch_dir, "releases", "notes.txt")))
+            self.assertFalse(os.path.exists(os.path.join(epoch_dir, "other", "other.zip")))
+            self.assertIn("Summary: imported=1 skipped=2 errors=0", stdout.getvalue())
+
+    def test_import_assets_workspace_not_found(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            import_dir = os.path.join(tmp, "import")
+            os.makedirs(import_dir, exist_ok=True)
+            config_path = _write_config_file(tmp)
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(
+                    [
+                        "--config",
+                        config_path,
+                        "--import-assets",
+                        "missing",
+                        import_dir,
+                    ]
+                )
+            self.assertEqual(exit_code, 2)
+            self.assertIn("Workspace not found: missing", stderr.getvalue())
 
 
 class TestLockfile(LoggedTestCase):
@@ -800,6 +956,92 @@ class TestWorkspaceArtifacts(LoggedTestCase):
             epochs = self._workspace_epochs(tmp)
             self.assertEqual(len(epochs), 1)
 
+    def test_default_dest_dir_outputs_are_not_deleted_by_temp_cleanup(self):
+        class FakeResponse:
+            def __init__(self, body: bytes, status: int = 200, headers: dict | None = None):
+                self._body = body
+                self.status = status
+                self.headers = headers or {}
+
+            def read(self, size: int | None = None):
+                if size is None:
+                    body = self._body
+                    self._body = b""
+                    return body
+                chunk = self._body[:size]
+                self._body = self._body[size:]
+                return chunk
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: release-assets\n"
+                    "        plugin: github_release\n"
+                    "        repo: owner/repo\n"
+                    "        asset_regex: '\\.zip$'\n"
+                ),
+            )
+
+            release_payload = {
+                "id": 1,
+                "tag_name": "v1.0.0",
+                "published_at": "2025-01-01T00:00:00Z",
+                "assets": [
+                    {
+                        "name": "app.zip",
+                        "updated_at": "2025-01-01T00:00:00Z",
+                        "browser_download_url": "https://example.com/app.zip",
+                    }
+                ],
+            }
+
+            def _urlopen(request, timeout=30):
+                _ = timeout
+                url = request.full_url
+                if url.endswith("/releases/latest"):
+                    import json
+
+                    return FakeResponse(
+                        json.dumps(release_payload).encode("utf-8"),
+                        headers={"ETag": '"etag"'},
+                    )
+                if url.endswith("/app.zip"):
+                    return FakeResponse(b"zip-bytes")
+                raise AssertionError(f"unexpected URL: {url}")
+
+            with mock.patch("urllib.request.urlopen", side_effect=_urlopen), mock.patch(
+                "sys.stderr"
+            ), mock.patch("sys.stdout"):
+                exit_code = app_main(["--config", config_path])
+            self.assertEqual(exit_code, 0)
+
+            epochs = self._workspace_epochs(tmp)
+            self.assertEqual(len(epochs), 1)
+            out_path = os.path.join(
+                tmp,
+                "downloads",
+                WORKSPACE_NAME,
+                epochs[0],
+                "release-assets",
+                "app.zip",
+            )
+            self.assertTrue(os.path.exists(out_path))
+            with open(out_path, "rb") as handle:
+                self.assertEqual(handle.read(), b"zip-bytes")
+            self.assertFalse(
+                os.path.exists(
+                    os.path.join(tmp, "downloads", WORKSPACE_NAME, epochs[0], ".tmp")
+                )
+            )
+
     def test_cleans_temp_workspace_after_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             config_path = _write_config_file(
@@ -884,6 +1126,31 @@ class TestWorkspaceArtifacts(LoggedTestCase):
             self.assertEqual(archived_runs, ["100"])
             error_log = os.path.join(failed_root, "100", "logs", "errors.log")
             self.assertTrue(os.path.exists(error_log))
+
+    def test_preserves_failed_workspace_when_global_keep_failed_builds_enabled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                global_extra_yaml="keep_failed_builds: true\n",
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: failing-shell\n"
+                    "        plugin: shell\n"
+                    "        command: \"sh -c 'echo boom 1>&2; exit 1'\"\n"
+                    "        dest: shell/fail.txt\n"
+                ),
+            )
+            with mock.patch("time.time", return_value=101):
+                with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
+                    exit_code = app_main(["--config", config_path])
+
+            self.assertEqual(exit_code, 1)
+            failed_root = os.path.join(tmp, "downloads", WORKSPACE_NAME, "failed")
+            self.assertTrue(os.path.isdir(failed_root))
+            archived_runs = sorted(
+                entry for entry in os.listdir(failed_root) if entry.isdigit()
+            )
+            self.assertEqual(archived_runs, ["101"])
 
 
 class TestVersioningValidation(LoggedTestCase):

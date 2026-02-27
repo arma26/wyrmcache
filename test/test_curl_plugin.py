@@ -40,13 +40,13 @@ def _find_download(root: str, relative_path: str) -> str:
 
 
 class TestCurlPlugin(LoggedTestCase):
-    def test_curl_plugin_applies_timeout_seconds(self):
+    def test_curl_plugin_applies_timeout(self):
         plugin = CurlPlugin()
         job = {
             "plugin": "curl",
             "url": "https://example.com/file",
             "dest": "file.txt",
-            "timeout_seconds": 12,
+            "timeout": 12,
         }
 
         seen_timeouts = []
@@ -74,13 +74,97 @@ class TestCurlPlugin(LoggedTestCase):
 
         self.assertEqual(seen_timeouts, [12, 12])
 
+    def test_curl_plugin_allows_disabling_timeout(self):
+        plugin = CurlPlugin()
+        job = {
+            "plugin": "curl",
+            "url": "https://example.com/file",
+            "dest": "file.txt",
+            "timeout": None,
+        }
+
+        seen_timeouts = []
+
+        def _run(cmd, capture_output, text, **kwargs):
+            _ = capture_output, text
+            seen_timeouts.append(kwargs.get("timeout"))
+            if "-I" in cmd:
+                header_path = cmd[cmd.index("-D") + 1]
+                with open(header_path, "w", encoding="utf-8") as handle:
+                    handle.write("HTTP/1.1 200 OK\nETag: \"etag\"\n")
+                return mock.Mock(returncode=0, stderr="")
+            out_path = cmd[cmd.index("-o") + 1]
+            with open(out_path, "w", encoding="utf-8") as handle:
+                handle.write("payload")
+            return mock.Mock(returncode=0, stderr="")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("subprocess.run", side_effect=_run):
+                result = run_job(plugin, job, state, downloads)
+            self.assertTrue(result.updated)
+
+        self.assertEqual(seen_timeouts, [None, None])
+
+    def test_curl_plugin_timeout_accepts_frequency_syntax(self):
+        plugin = CurlPlugin()
+        job = {
+            "plugin": "curl",
+            "url": "https://example.com/file",
+            "dest": "file.txt",
+            "timeout": "2.5 minutes",
+        }
+
+        seen_timeouts = []
+
+        def _run(cmd, capture_output, text, **kwargs):
+            _ = capture_output, text
+            seen_timeouts.append(kwargs.get("timeout"))
+            if "-I" in cmd:
+                header_path = cmd[cmd.index("-D") + 1]
+                with open(header_path, "w", encoding="utf-8") as handle:
+                    handle.write("HTTP/1.1 200 OK\nETag: \"etag\"\n")
+                return mock.Mock(returncode=0, stderr="")
+            out_path = cmd[cmd.index("-o") + 1]
+            with open(out_path, "w", encoding="utf-8") as handle:
+                handle.write("payload")
+            return mock.Mock(returncode=0, stderr="")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("subprocess.run", side_effect=_run):
+                result = run_job(plugin, job, state, downloads)
+            self.assertTrue(result.updated)
+
+        self.assertEqual(seen_timeouts, [150.0, 150.0])
+
+    def test_curl_plugin_rejects_invalid_frequency_timeout(self):
+        plugin = CurlPlugin()
+        job = {
+            "plugin": "curl",
+            "url": "https://example.com/file",
+            "dest": "file.txt",
+            "timeout": "30 seconds",
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+            with self.assertRaises(RuntimeError):
+                run_job(plugin, job, state, downloads)
+
     def test_curl_plugin_timeout_raises_runtime_error(self):
         plugin = CurlPlugin()
         job = {
             "plugin": "curl",
             "url": "https://example.com/file",
             "dest": "file.txt",
-            "timeout_seconds": 5,
+            "timeout": 5,
         }
 
         def _run(cmd, capture_output, text, **kwargs):
@@ -192,6 +276,76 @@ class TestCurlPlugin(LoggedTestCase):
             with open(dest_path, "r", encoding="utf-8") as handle:
                 self.assertEqual(handle.read(), "old")
             self.assertFalse(result.updated)
+
+    def test_curl_plugin_uses_if_modified_since_for_last_modified_versions(self):
+        plugin = CurlPlugin()
+        job = {"plugin": "curl", "url": "https://example.com/file", "dest": "file.txt"}
+        seen_head = []
+
+        def _run(cmd, capture_output, text, **kwargs):
+            _ = capture_output, text, kwargs
+            if "-I" in cmd:
+                seen_head.append(list(cmd))
+                header_path = cmd[cmd.index("-D") + 1]
+                with open(header_path, "w", encoding="utf-8") as handle:
+                    handle.write("HTTP/1.1 304 Not Modified\n")
+                return mock.Mock(returncode=0, stderr="")
+            raise AssertionError("download request should not run when HEAD is 304")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.get_plugin_state("curl").setdefault("versions", {})[
+                "curl:https://example.com/file:file.txt"
+            ] = "lastmod:Wed, 21 Oct 2015 07:28:00 GMT"
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("subprocess.run", side_effect=_run):
+                result = run_job(plugin, job, state, downloads)
+
+            self.assertFalse(result.updated)
+            self.assertEqual(len(seen_head), 1)
+            joined = " ".join(seen_head[0])
+            self.assertIn("If-Modified-Since: Wed, 21 Oct 2015 07:28:00 GMT", joined)
+
+    def test_curl_plugin_downloads_when_last_modified_changes(self):
+        plugin = CurlPlugin()
+        job = {"plugin": "curl", "url": "https://example.com/file", "dest": "file.txt"}
+        seen_head = []
+        download_calls = 0
+
+        def _run(cmd, capture_output, text, **kwargs):
+            nonlocal download_calls
+            _ = capture_output, text, kwargs
+            if "-I" in cmd:
+                seen_head.append(list(cmd))
+                header_path = cmd[cmd.index("-D") + 1]
+                with open(header_path, "w", encoding="utf-8") as handle:
+                    handle.write("HTTP/1.1 200 OK\n")
+                    handle.write("Last-Modified: Thu, 22 Oct 2015 07:28:00 GMT\n")
+                    handle.write("Content-Length: 123\n")
+                return mock.Mock(returncode=0, stderr="")
+            download_calls += 1
+            out_path = cmd[cmd.index("-o") + 1]
+            with open(out_path, "w", encoding="utf-8") as handle:
+                handle.write("new")
+            return mock.Mock(returncode=0, stderr="")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.get_plugin_state("curl").setdefault("versions", {})[
+                "curl:https://example.com/file:file.txt"
+            ] = "lastmod:Wed, 21 Oct 2015 07:28:00 GMT"
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("subprocess.run", side_effect=_run):
+                result = run_job(plugin, job, state, downloads)
+
+            versions = state.get_plugin_state("curl").get("versions", {})
+            self.assertEqual(
+                versions.get("curl:https://example.com/file:file.txt"),
+                "lastmodlen:Thu, 22 Oct 2015 07:28:00 GMT|123",
+            )
+            self.assertTrue(result.updated)
+            self.assertEqual(download_calls, 1)
+            self.assertEqual(len(seen_head), 1)
 
     def test_curl_plugin_keep_versions_prunes_old(self):
         """Prunes old versions beyond keep_versions."""

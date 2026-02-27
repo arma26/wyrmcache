@@ -41,6 +41,10 @@ uv run python -m src --config config.yaml --ignore-lockfile
 # Print per-job logs for debugging
 uv run python -m src --config config.yaml --debug-job-logs on-error
 
+# Seed a workspace epoch from local files using artifacts/asset filters
+uv run python -m src --config config.yaml --import-assets my-workspace ./seed-assets
+# Useful to avoid rate limiting or repeated downloads of large assets.
+
 # Validate configs
 uv run python -m src.config_check config.yaml
 ```

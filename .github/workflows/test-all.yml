@@ -30,3 +30,34 @@ jobs:
 
       - name: Run release packaging checks
         run: make release-check
+
+  wheel-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: ".python-version"
+
+      - name: Build wheel
+        run: uv run --with build python -m build --wheel
+
+      - name: Install wheel in clean venv
+        run: |
+          python -m venv .wheel-venv
+          . .wheel-venv/bin/activate
+          python -m pip install --upgrade pip
+          python -m pip install dist/*.whl
+
+      - name: Run tests against installed wheel
+        run: |
+          cp -R test /tmp/wyrmcache-wheel-tests
+          . .wheel-venv/bin/activate
+          cd /tmp/wyrmcache-wheel-tests
+          PYTHONPATH="" python -m unittest discover -s test

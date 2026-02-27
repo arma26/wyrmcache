@@ -8,6 +8,8 @@
 - `--lock`: create a manual lockfile and exit without running jobs
 - `--unlock`: remove a manual lockfile and exit without running jobs
 - `--debug-job-logs {off,on-error,always}`: print per-job stdout/stderr logs to stderr
+- `--import-assets WORKSPACE SOURCE_DIR`: seed a workspace epoch from local files in `SOURCE_DIR` using workspace `artifacts` and job `asset_regex` filters
+  - Useful when you need to avoid upstream rate limits or repeated downloads of large assets.
 
 ## Variable interpolation
 
@@ -32,6 +34,9 @@ Required keys:
 Optional keys:
 
 - `env` (optional): global environment variables.
+- `frequency` (optional): default job frequency for all workspaces/jobs unless overridden.
+- `timeout` (optional): default job timeout for all workspaces/jobs unless overridden.
+- `keep_failed_builds` (optional bool): preserve failed workspace staging runs globally.
 - `notifications` (optional): list of named notification handlers.
 - `plugin_config` (optional): mapping of plugin names to default fields applied to jobs.
 - `otel` (optional): OpenTelemetry runtime settings.
@@ -124,6 +129,9 @@ Optional keys:
 
 - `env` (optional)
 - `allow_multiple_prunes` (default: false)
+- `frequency` (optional): default frequency for jobs in this workspace.
+- `timeout` (optional): default timeout for jobs in this workspace.
+- `keep_failed_builds` (optional bool): preserve failed staging runs for this workspace.
 - `artifacts` (optional string or list of glob strings)
 - `job_defaults` (optional)
 - `jobs` (optional list; defaults to empty)
@@ -183,6 +191,8 @@ workspaces:
 
 `output: false` is intended for command-only jobs (cron-like tasks) where you want
 execution and logs but no downloaded/versioned artifact output.
+
+Default precedence for shared job settings is: job field > workspace field > global field.
 
 `failed_retry` is a non-negative integer. It retries a failed job immediately in
 the same run (`failed_retry: 1` means one retry after the first failure).
@@ -272,7 +282,7 @@ Each notification handler supports:
     url: https://example.com/file.txt
     dest: example/file.txt # optional, defaults to URL basename
     dest_dir: curl-job # optional, prepends to dest
-    timeout_seconds: 300 # optional, defaults to 300
+    timeout: 300 # optional; number means seconds, frequency syntax also supported ("minute", "2.5 days"); set null or 0 to disable timeout
     user_agent: "Mozilla/5.0 ..."
     curl_args: "--connect-timeout 5 --retry 2"
 

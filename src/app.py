@@ -3,6 +3,7 @@ import errno
 import glob
 import hashlib
 import os
+import re
 import shutil
 import sys
 import time
@@ -49,6 +50,19 @@ def load_config_file(path: str) -> Dict[str, Any]:
     workspace_root = _interpolate_config(data["workspace_root"], base_env)
     state_dir = _interpolate_config(data["state_dir"], base_env)
     temp_dir = _interpolate_config(data["temp_dir"], base_env)
+    global_frequency = _interpolate_config(data.get("frequency"), base_env)
+    global_timeout = _interpolate_config(
+        data.get("timeout", data.get("timeout_seconds")),
+        base_env,
+    )
+    global_keep_failed_builds = _interpolate_config(
+        data.get("keep_failed_builds", False),
+        base_env,
+    )
+    global_job_defaults = _normalize_global_job_defaults(
+        global_frequency,
+        global_timeout,
+    )
     notifications = normalize_named_notifications(data.get("notifications"))
     plugin_config = _normalize_plugin_config(data.get("plugin_config"))
     otel_config = normalize_otel_config(
@@ -64,6 +78,7 @@ def load_config_file(path: str) -> Dict[str, Any]:
                 global_env,
                 notifications,
                 plugin_config,
+                global_job_defaults,
                 index,
             )
         )
@@ -73,6 +88,7 @@ def load_config_file(path: str) -> Dict[str, Any]:
         "state_dir": state_dir,
         "temp_dir": temp_dir,
         "env": global_env,
+        "keep_failed_builds": global_keep_failed_builds,
         "notifications": notifications,
         "plugin_config": plugin_config,
         "otel": otel_config,
@@ -123,6 +139,7 @@ def _normalize_workspace_config(
     global_env: Dict[str, str],
     global_notifications: Dict[str, Dict[str, Any]],
     global_plugin_config: Dict[str, Dict[str, Any]],
+    global_job_defaults: Dict[str, Any],
     index: int,
 ) -> Dict[str, Any]:
     if not isinstance(workspace, dict):
@@ -134,11 +151,19 @@ def _normalize_workspace_config(
     workspace_env = _normalize_env(workspace.get("env"), base_env)
     merged_workspace_env = _merge_env(global_env, workspace_env)
 
-    job_defaults = workspace.get("job_defaults", {})
-    if job_defaults is None:
-        job_defaults = {}
-    if not isinstance(job_defaults, dict):
+    workspace_job_defaults = workspace.get("job_defaults", {})
+    if workspace_job_defaults is None:
+        workspace_job_defaults = {}
+    if not isinstance(workspace_job_defaults, dict):
         raise ValueError("Config job_defaults must be a mapping when provided")
+    inherited_job_defaults = dict(global_job_defaults)
+    if "frequency" in workspace:
+        inherited_job_defaults["frequency"] = workspace.get("frequency")
+    if "timeout" in workspace:
+        inherited_job_defaults["timeout"] = workspace.get("timeout")
+    elif "timeout_seconds" in workspace:
+        inherited_job_defaults["timeout"] = workspace.get("timeout_seconds")
+    job_defaults = {**inherited_job_defaults, **workspace_job_defaults}
 
     normalized = normalize_config({
         **workspace,
@@ -209,6 +234,16 @@ def _validate_global_config(config: Dict[str, Any]) -> None:
         )
     if not isinstance(config.get("workspaces"), list):
         raise ValueError("Config workspaces must be a list")
+    if "keep_failed_builds" in config and not isinstance(
+        config.get("keep_failed_builds"), bool
+    ):
+        raise ValueError("Config keep_failed_builds must be a boolean when provided")
+    if "frequency" in config and not isinstance(config.get("frequency"), str):
+        raise ValueError("Config frequency must be a string when provided")
+    if "timeout" in config and isinstance(config.get("timeout"), bool):
+        raise ValueError("Config timeout must not be a boolean when provided")
+    if "timeout_seconds" in config and isinstance(config.get("timeout_seconds"), bool):
+        raise ValueError("Config timeout_seconds must not be a boolean when provided")
 
 
 def _validate_workspace_config(config: Dict[str, Any], index: int) -> None:
@@ -225,6 +260,12 @@ def _validate_workspace_config(config: Dict[str, Any], index: int) -> None:
         raise ValueError("Workspace keep_failed_builds must be a boolean when provided")
     if "enabled" in config and not isinstance(config.get("enabled"), bool):
         raise ValueError("Workspace enabled must be a boolean when provided")
+    if "frequency" in config and not isinstance(config.get("frequency"), str):
+        raise ValueError("Workspace frequency must be a string when provided")
+    if "timeout" in config and isinstance(config.get("timeout"), bool):
+        raise ValueError("Workspace timeout must not be a boolean when provided")
+    if "timeout_seconds" in config and isinstance(config.get("timeout_seconds"), bool):
+        raise ValueError("Workspace timeout_seconds must not be a boolean when provided")
 
 
 def _validate_job_config(config: Dict[str, Any]) -> None:
@@ -476,10 +517,22 @@ def main(argv: list[str] | None = None) -> int:
         default="off",
         help="Print job stdout/stderr logs to stderr",
     )
+    parser.add_argument(
+        "--import-assets",
+        nargs=2,
+        metavar=("WORKSPACE", "SOURCE_DIR"),
+        help="Seed a workspace epoch from existing files in SOURCE_DIR",
+    )
     args = parser.parse_args(argv)
 
     if args.lock and args.unlock:
         print(_colorize("Cannot use --lock and --unlock together", "red"), file=sys.stderr)
+        return 2
+    if args.import_assets and (args.lock or args.unlock):
+        print(
+            _colorize("Cannot use --import-assets with --lock or --unlock", "red"),
+            file=sys.stderr,
+        )
         return 2
 
     try:
@@ -487,6 +540,9 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(_colorize(str(exc), "red"), file=sys.stderr)
         return 2
+    if args.import_assets:
+        workspace_name, source_dir = args.import_assets
+        return _import_workspace_assets(config, workspace_name, source_dir)
 
     tracer = init_otel(config.get("otel", {}))
 
@@ -655,7 +711,7 @@ def _run_workspace_inner(
     name_width, plugin_width, status_width, updated_width = _print_job_table_header(jobs)
     for job in jobs:
         job_config = dict(job)
-        job_config["temp_root"] = temp_root
+        job_config["temp_root"] = os.path.join(temp_root, ".tmp")
         job_config["output_dir"] = run_stage_dir
         job_config["keep_versions"] = None
         job_config["use_epoch_dirs"] = False
@@ -797,7 +853,7 @@ def _run_workspace_inner(
 
     try:
         if errors:
-            if workspace.get("keep_failed_builds", False):
+            if _workspace_keep_failed_builds(workspace, config):
                 failed_dir = _archive_failed_workspace(run_stage_dir, workspace_base)
                 print(f"Preserved failed workspace in: {failed_dir}")
                 if workspace_span is not None:
@@ -826,6 +882,7 @@ def _run_workspace_inner(
 
         run_epoch = _next_epoch_dir(workspace_base)
         target_epoch_dir = os.path.join(workspace_base, run_epoch)
+        shutil.rmtree(os.path.join(run_stage_dir, ".tmp"), ignore_errors=True)
         _promote_workspace(run_stage_dir, target_epoch_dir)
         print(f"Promoted workspace epoch: {target_epoch_dir}")
         if workspace_span is not None:
@@ -941,6 +998,146 @@ def _promote_workspace(staged_root: str, target_root: str) -> None:
         shutil.move(staged_root, target_root)
 
 
+def _import_workspace_assets(
+    config: Dict[str, Any],
+    workspace_name: str,
+    source_dir: str,
+) -> int:
+    workspace = _find_workspace(config.get("workspaces", []), workspace_name)
+    if workspace is None:
+        print(_colorize(f"Workspace not found: {workspace_name}", "red"), file=sys.stderr)
+        return 2
+    if not os.path.isdir(source_dir):
+        print(_colorize(f"Import source dir not found: {source_dir}", "red"), file=sys.stderr)
+        return 2
+
+    workspace_root = config.get("workspace_root")
+    temp_root = config.get("temp_dir")
+    if not workspace_root or not temp_root:
+        print(_colorize("Config missing workspace_root or temp_dir", "red"), file=sys.stderr)
+        return 2
+
+    workspace_base = os.path.join(workspace_root, workspace_name)
+    stage_name = f"import-{int(time.time())}"
+    run_stage_dir = os.path.join(temp_root, workspace_name, stage_name)
+    if os.path.exists(run_stage_dir):
+        shutil.rmtree(run_stage_dir, ignore_errors=True)
+    os.makedirs(run_stage_dir, exist_ok=True)
+
+    artifacts = workspace.get("artifacts", [])
+    asset_patterns = _collect_job_asset_patterns(workspace)
+    artifact_matches = _collect_artifact_matches(source_dir, artifacts)
+    imported = 0
+    skipped = 0
+    try:
+        for relpath in _iter_relative_files(source_dir):
+            if not _matches_import_filters(
+                relpath,
+                artifact_matches,
+                asset_patterns,
+            ):
+                skipped += 1
+                continue
+            src_path = os.path.join(source_dir, relpath)
+            dest_path = os.path.join(run_stage_dir, relpath)
+            os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+            shutil.copy2(src_path, dest_path)
+            imported += 1
+
+        print(f"Workspace: {workspace_name}", file=sys.stderr)
+        if imported == 0:
+            print(_colorize("No matching assets to import", "yellow"))
+            print(f"Summary: imported=0 skipped={skipped} errors=0")
+            return 0
+
+        latest_epoch_dir = _latest_epoch_dir(workspace_base)
+        should_promote = _artifacts_changed(
+            run_stage_dir,
+            latest_epoch_dir,
+            artifacts,
+        )
+        if not should_promote:
+            print("No artifact changes; skipping promotion.")
+            print(f"Summary: imported={imported} skipped={skipped} errors=0")
+            return 0
+
+        run_epoch = _next_epoch_dir(workspace_base)
+        target_epoch_dir = os.path.join(workspace_base, run_epoch)
+        _promote_workspace(run_stage_dir, target_epoch_dir)
+        print(f"Imported workspace epoch: {target_epoch_dir}")
+        print(f"Summary: imported={imported} skipped={skipped} errors=0")
+        return 0
+    finally:
+        shutil.rmtree(run_stage_dir, ignore_errors=True)
+
+
+def _find_workspace(workspaces: List[Dict[str, Any]], name: str) -> Dict[str, Any] | None:
+    for workspace in workspaces:
+        if workspace.get("name") == name:
+            return workspace
+    return None
+
+
+def _iter_relative_files(root: str) -> List[str]:
+    files: List[str] = []
+    for dirpath, _, filenames in os.walk(root):
+        for filename in filenames:
+            absolute_path = os.path.join(dirpath, filename)
+            if not os.path.isfile(absolute_path):
+                continue
+            relpath = os.path.relpath(absolute_path, root)
+            files.append(relpath)
+    return sorted(files)
+
+
+def _collect_job_asset_patterns(workspace: Dict[str, Any]) -> List[re.Pattern[str]]:
+    patterns: List[re.Pattern[str]] = []
+    for job in workspace.get("jobs", []):
+        raw = job.get("asset_regex")
+        if raw is None:
+            continue
+        values: List[str]
+        if isinstance(raw, str):
+            values = [raw]
+        elif isinstance(raw, list) and all(isinstance(item, str) for item in raw):
+            values = raw
+        else:
+            raise ValueError(
+                "Job asset_regex must be a string or list of strings when provided"
+            )
+        for value in values:
+            patterns.append(re.compile(value))
+    return patterns
+
+
+def _matches_import_filters(
+    relpath: str,
+    artifact_matches: set[str],
+    asset_patterns: List[re.Pattern[str]],
+) -> bool:
+    relpath_posix = relpath.replace(os.sep, "/")
+    name = os.path.basename(relpath_posix)
+    if artifact_matches and relpath_posix not in artifact_matches:
+        return False
+    if asset_patterns:
+        if not any(pattern.search(name) or pattern.search(relpath_posix) for pattern in asset_patterns):
+            return False
+    return True
+
+
+def _collect_artifact_matches(root: str, artifacts: List[str]) -> set[str]:
+    if not artifacts:
+        return set()
+    matches: set[str] = set()
+    for pattern in artifacts:
+        for path in glob.glob(os.path.join(root, pattern), recursive=True):
+            if not os.path.isfile(path):
+                continue
+            relpath = os.path.relpath(path, root).replace(os.sep, "/")
+            matches.add(relpath)
+    return matches
+
+
 def _archive_failed_workspace(staged_root: str, workspace_root: str) -> str:
     failed_root = os.path.join(workspace_root, "failed")
     os.makedirs(failed_root, exist_ok=True)
@@ -948,6 +1145,24 @@ def _archive_failed_workspace(staged_root: str, workspace_root: str) -> str:
     failed_target = os.path.join(failed_root, failed_epoch)
     _promote_workspace(staged_root, failed_target)
     return failed_target
+
+
+def _normalize_global_job_defaults(
+    frequency: Any,
+    timeout: Any,
+) -> Dict[str, Any]:
+    defaults: Dict[str, Any] = {}
+    if frequency is not None:
+        defaults["frequency"] = frequency
+    if timeout is not None:
+        defaults["timeout"] = timeout
+    return defaults
+
+
+def _workspace_keep_failed_builds(workspace: Dict[str, Any], config: Dict[str, Any]) -> bool:
+    if "keep_failed_builds" in workspace:
+        return bool(workspace.get("keep_failed_builds"))
+    return bool(config.get("keep_failed_builds", False))
 
 
 def _release_lock(path: str) -> None:

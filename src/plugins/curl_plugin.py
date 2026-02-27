@@ -5,7 +5,7 @@ import tempfile
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
-from ..core import Plugin, RemoteResource, ResourceListing, _append_log
+from ..core import Plugin, RemoteResource, ResourceListing, _append_log, _frequency_seconds
 
 
 class CurlPlugin(Plugin):
@@ -28,18 +28,17 @@ class CurlPlugin(Plugin):
 
         versions = local_state.get("versions", {})
         local_version = versions.get(resource_key)
-        etag = local_version
         job_env = job.get("env")
         user_agent = str(job.get("user_agent") or "wyrmcache")
         curl_args = _normalize_curl_args(job.get("curl_args"))
-        timeout_seconds = _normalize_timeout_seconds(job.get("timeout_seconds", 300))
-        remote_version = _fetch_etag(
+        timeout = _normalize_timeout(job.get("timeout", job.get("timeout_seconds", 300)))
+        remote_version = _fetch_remote_version(
             url,
-            etag,
+            local_version,
             job_env,
             user_agent,
             curl_args,
-            timeout_seconds,
+            timeout,
         )
 
         resource = RemoteResource(
@@ -52,7 +51,7 @@ class CurlPlugin(Plugin):
                 "env": job_env,
                 "user_agent": user_agent,
                 "curl_args": curl_args,
-                "timeout_seconds": timeout_seconds,
+                "timeout": timeout,
                 "stdout_log_path": job.get("stdout_log_path"),
                 "stderr_log_path": job.get("stderr_log_path"),
             },
@@ -64,7 +63,7 @@ class CurlPlugin(Plugin):
         cmd = ["curl", "-sS", "-L", "-A", resource.meta.get("user_agent", "wyrmcache")]
         cmd.extend(resource.meta.get("curl_args") or [])
         cmd.extend(["-o", temp_path, url])
-        timeout_seconds = resource.meta.get("timeout_seconds", 300)
+        timeout = resource.meta.get("timeout", 300)
         try:
             result = subprocess.run(
                 cmd,
@@ -72,10 +71,12 @@ class CurlPlugin(Plugin):
                 text=True,
                 check=False,
                 env=resource.meta.get("env"),
-                timeout=timeout_seconds,
+                timeout=timeout,
             )
         except subprocess.TimeoutExpired as exc:
-            raise RuntimeError(f"curl timed out after {timeout_seconds} seconds") from exc
+            if timeout is None:
+                raise RuntimeError("curl timed out") from exc
+            raise RuntimeError(f"curl timed out after {timeout} seconds") from exc
         _append_log(resource.meta.get("stdout_log_path"), result.stdout)
         _append_log(resource.meta.get("stderr_log_path"), result.stderr)
         if result.returncode != 0:
@@ -110,21 +111,24 @@ def _extract_header(headers: str, header_name: str) -> Optional[str]:
     return None
 
 
-def _fetch_etag(
+def _fetch_remote_version(
     url: str,
-    etag: Optional[str],
+    local_version: Optional[str],
     env: Optional[Dict[str, Any]],
     user_agent: str,
     curl_args: list[str],
-    timeout_seconds: float,
+    timeout: Optional[float],
 ) -> Optional[str]:
     headers_path = _temp_headers_path()
     try:
         cmd = ["curl", "-sS", "-I", "-L", "-A", user_agent]
         cmd.extend(curl_args)
         cmd.extend(["-D", headers_path, "-o", os.devnull, url])
-        if etag:
-            cmd.extend(["-H", f"If-None-Match: {etag}"])
+        if_none_match, if_modified_since = _conditional_headers(local_version)
+        if if_none_match:
+            cmd.extend(["-H", f"If-None-Match: {if_none_match}"])
+        if if_modified_since:
+            cmd.extend(["-H", f"If-Modified-Since: {if_modified_since}"])
         try:
             result = subprocess.run(
                 cmd,
@@ -132,11 +136,13 @@ def _fetch_etag(
                 text=True,
                 check=False,
                 env=env,
-                timeout=timeout_seconds,
+                timeout=timeout,
             )
         except subprocess.TimeoutExpired as exc:
+            if timeout is None:
+                raise RuntimeError("curl HEAD timed out") from exc
             raise RuntimeError(
-                f"curl HEAD timed out after {timeout_seconds} seconds"
+                f"curl HEAD timed out after {timeout} seconds"
             ) from exc
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "curl failed")
@@ -147,10 +153,38 @@ def _fetch_etag(
 
     status = _parse_status(headers)
     if status == 304:
-        return etag
+        return local_version
     if status and 200 <= status < 300:
-        return _extract_header(headers, "etag")
+        return _version_from_headers(headers)
     raise RuntimeError(f"unexpected HTTP status: {status}")
+
+
+def _conditional_headers(local_version: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    if not local_version:
+        return None, None
+    if local_version.startswith("lastmodlen:"):
+        payload = local_version[len("lastmodlen:") :]
+        if "|" in payload:
+            return None, payload.split("|", 1)[0]
+        return None, payload or None
+    if local_version.startswith("lastmod:"):
+        payload = local_version[len("lastmod:") :]
+        return None, payload or None
+    # Backward-compatible behavior: legacy values are treated as ETag.
+    return local_version, None
+
+
+def _version_from_headers(headers: str) -> Optional[str]:
+    etag = _extract_header(headers, "etag")
+    if etag:
+        return etag
+    last_modified = _extract_header(headers, "last-modified")
+    if not last_modified:
+        return None
+    content_length = _extract_header(headers, "content-length")
+    if content_length:
+        return f"lastmodlen:{last_modified}|{content_length}"
+    return f"lastmod:{last_modified}"
 
 
 def _temp_headers_path() -> str:
@@ -182,13 +216,30 @@ def _normalize_curl_args(extra_args: Any) -> list[str]:
     return [str(extra_args)]
 
 
-def _normalize_timeout_seconds(timeout_seconds: Any) -> float:
-    if isinstance(timeout_seconds, bool):
-        raise ValueError("curl plugin timeout_seconds must be a positive number")
+def _normalize_timeout(timeout: Any) -> Optional[float]:
+    if timeout is None:
+        return None
+    if isinstance(timeout, bool):
+        raise ValueError(
+            "curl plugin timeout must be null, 0, a positive number, or frequency syntax (for example: 'minute', '2.5 days')"
+        )
+    if isinstance(timeout, str):
+        try:
+            return float(_frequency_seconds(timeout))
+        except ValueError as exc:
+            raise ValueError(
+                "curl plugin timeout must be null, 0, a positive number, or frequency syntax (for example: 'minute', '2.5 days')"
+            ) from exc
     try:
-        normalized = float(timeout_seconds)
+        normalized = float(timeout)
     except (TypeError, ValueError) as exc:
-        raise ValueError("curl plugin timeout_seconds must be a positive number") from exc
-    if normalized <= 0:
-        raise ValueError("curl plugin timeout_seconds must be a positive number")
+        raise ValueError(
+            "curl plugin timeout must be null, 0, a positive number, or frequency syntax (for example: 'minute', '2.5 days')"
+        ) from exc
+    if normalized == 0:
+        return None
+    if normalized < 0:
+        raise ValueError(
+            "curl plugin timeout must be null, 0, a positive number, or frequency syntax (for example: 'minute', '2.5 days')"
+        )
     return normalized
