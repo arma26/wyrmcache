@@ -362,6 +362,75 @@ def _print_trigger_skipped_jobs(
     return skipped
 
 
+def _handle_manual_lock_commands(
+    args: argparse.Namespace,
+    *,
+    state_dir: str,
+    lock_path: str,
+) -> int | None:
+    if args.lock:
+        os.makedirs(state_dir, exist_ok=True)
+        if os.path.exists(lock_path):
+            existing = _read_lockfile(lock_path)
+            if existing == "manual":
+                print(f"Manual lockfile already exists: {lock_path}", file=sys.stderr)
+                return 0
+            print(_colorize(f"Lockfile already exists: {lock_path}", "red"), file=sys.stderr)
+            return 2
+        with open(lock_path, "w", encoding="utf-8") as handle:
+            handle.write("manual")
+        print(f"Created manual lockfile: {lock_path}", file=sys.stderr)
+        return 0
+
+    if args.unlock:
+        if not os.path.exists(lock_path):
+            print(_colorize(f"Lockfile not found: {lock_path}", "red"), file=sys.stderr)
+            return 2
+        existing = _read_lockfile(lock_path)
+        if existing != "manual":
+            print(
+                _colorize(
+                    f"Refusing to unlock non-manual lockfile: {lock_path}",
+                    "red",
+                ),
+                file=sys.stderr,
+            )
+            return 2
+        os.remove(lock_path)
+        print(f"Removed manual lockfile: {lock_path}", file=sys.stderr)
+        return 0
+
+    return None
+
+
+def _acquire_workspace_lock(
+    args: argparse.Namespace,
+    *,
+    state_dir: str,
+    lock_path: str,
+) -> int | None:
+    if args.ignore_lockfile:
+        return None
+    try:
+        os.makedirs(state_dir, exist_ok=True)
+        fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(str(os.getpid()))
+    except FileExistsError:
+        existing = _read_lockfile(lock_path)
+        if existing == "manual":
+            message = f"Manual lockfile present: {lock_path} (skipping run)"
+            print(_colorize(message, "yellow"), file=sys.stderr)
+            print(message)
+            return 0
+        message = f"Lockfile exists: {lock_path} (use --ignore-lockfile to override)"
+        print(_colorize(message, "red"), file=sys.stderr)
+        print(message)
+        return 2
+    atexit.register(_release_lock, lock_path)
+    return None
+
+
 def _run_workspace(
     workspace: Dict[str, Any],
     config: Dict[str, Any],
@@ -428,55 +497,12 @@ def _run_workspace_inner(
                 job["allow_multiple_prunes"] = True
 
     lock_path = os.path.join(state_dir, "wyrmcache.lock")
-
-    if args.lock:
-        os.makedirs(state_dir, exist_ok=True)
-        if os.path.exists(lock_path):
-            existing = _read_lockfile(lock_path)
-            if existing == "manual":
-                print(f"Manual lockfile already exists: {lock_path}", file=sys.stderr)
-                return 0
-            print(_colorize(f"Lockfile already exists: {lock_path}", "red"), file=sys.stderr)
-            return 2
-        with open(lock_path, "w", encoding="utf-8") as handle:
-            handle.write("manual")
-        print(f"Created manual lockfile: {lock_path}", file=sys.stderr)
-        return 0
-    if args.unlock:
-        if not os.path.exists(lock_path):
-            print(_colorize(f"Lockfile not found: {lock_path}", "red"), file=sys.stderr)
-            return 2
-        existing = _read_lockfile(lock_path)
-        if existing != "manual":
-            print(
-                _colorize(
-                    f"Refusing to unlock non-manual lockfile: {lock_path}",
-                    "red",
-                ),
-                file=sys.stderr,
-            )
-            return 2
-        os.remove(lock_path)
-        print(f"Removed manual lockfile: {lock_path}", file=sys.stderr)
-        return 0
-    if not args.ignore_lockfile:
-        try:
-            os.makedirs(state_dir, exist_ok=True)
-            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(str(os.getpid()))
-        except FileExistsError:
-            existing = _read_lockfile(lock_path)
-            if existing == "manual":
-                message = f"Manual lockfile present: {lock_path} (skipping run)"
-                print(_colorize(message, "yellow"), file=sys.stderr)
-                print(message)
-                return 0
-            message = f"Lockfile exists: {lock_path} (use --ignore-lockfile to override)"
-            print(_colorize(message, "red"), file=sys.stderr)
-            print(message)
-            return 2
-        atexit.register(_release_lock, lock_path)
+    lock_exit = _handle_manual_lock_commands(args, state_dir=state_dir, lock_path=lock_path)
+    if lock_exit is not None:
+        return lock_exit
+    lock_exit = _acquire_workspace_lock(args, state_dir=state_dir, lock_path=lock_path)
+    if lock_exit is not None:
+        return lock_exit
 
     print(f"Workspace dir: {workspace_base}", file=sys.stderr)
     print(f"Staging dir: {run_stage_dir}", file=sys.stderr)
