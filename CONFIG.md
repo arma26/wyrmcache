@@ -283,6 +283,7 @@ Each notification handler supports:
     dest: example/file.txt # optional, defaults to URL basename
     dest_dir: curl-job # optional, prepends to dest
     timeout: 300 # optional; number means seconds, frequency syntax also supported ("minute", "2.5 days"); set null or 0 to disable timeout
+    log_timing: true # optional, default false; logs curl timing breakdown and adds curl timing attributes to OTel download spans
     user_agent: "Mozilla/5.0 ..."
     curl_args: "--connect-timeout 5 --retry 2"
 

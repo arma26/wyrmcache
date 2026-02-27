@@ -287,7 +287,9 @@ class TestStateStore(LoggedTestCase):
             state = StateStore(os.path.join(tmp, "state.json"))
             run_job(plugin, job, state, os.path.join(tmp, "downloads"))
             with open(stdout_log, "r", encoding="utf-8") as handle:
-                self.assertIn("out", handle.read())
+                content = handle.read()
+                self.assertIn("command: sh -c 'echo out; echo err 1>&2'", content)
+                self.assertIn("out", content)
             with open(stderr_log, "r", encoding="utf-8") as handle:
                 self.assertIn("err", handle.read())
 

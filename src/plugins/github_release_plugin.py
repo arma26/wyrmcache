@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 from typing import Any, Dict, Optional
@@ -34,7 +35,7 @@ class GitHubReleasePlugin(Plugin):
         versions = local_state.get("versions", {})
         etag = local_state.get("etag")
 
-        release = _fetch_latest_release(
+        release, api_timing = _fetch_latest_release(
             repo,
             etag,
             include_prerelease=include_prerelease,
@@ -78,6 +79,7 @@ class GitHubReleasePlugin(Plugin):
                     meta={
                         "url": url,
                         "asset_name": name,
+                        "otel_timings": {"api": api_timing} if api_timing else {},
                         "stdout_log_path": stdout_log_path,
                         "stderr_log_path": stderr_log_path,
                     },
@@ -104,6 +106,7 @@ class GitHubReleasePlugin(Plugin):
         )
         request = urllib.request.Request(url, headers={"User-Agent": "wyrmcache"})
         total_bytes = 0
+        started = time.perf_counter()
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
                 with open(temp_path, "wb") as handle:
@@ -119,6 +122,13 @@ class GitHubReleasePlugin(Plugin):
                 f"github_release download failed: asset={asset_name} error={exc}",
             )
             raise
+        elapsed = time.perf_counter() - started
+        timings = resource.meta.setdefault("otel_timings", {})
+        timings["download"] = {
+            "duration_s": elapsed,
+            "bytes": total_bytes,
+            "http_code": 200,
+        }
         _append_log(
             stdout_log_path,
             f"github_release download complete: asset={asset_name} bytes={total_bytes}",
@@ -132,7 +142,7 @@ def _fetch_latest_release(
     include_draft: bool = False,
     stdout_log_path: Optional[str] = None,
     stderr_log_path: Optional[str] = None,
-) -> Optional[Dict[str, Any]]:
+) -> tuple[Optional[Dict[str, Any]], Optional[Dict[str, float | int]]]:
     use_latest_endpoint = not include_prerelease and not include_draft
     if use_latest_endpoint:
         url = f"https://api.github.com/repos/{repo}/releases/latest"
@@ -150,11 +160,13 @@ def _fetch_latest_release(
         headers["If-None-Match"] = etag
 
     request = urllib.request.Request(url, headers=headers)
+    started = time.perf_counter()
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
+            elapsed = time.perf_counter() - started
             if response.status == 304:
                 _append_log(stdout_log_path, "github_release API response: 304 not modified")
-                return None
+                return None, {"duration_s": elapsed, "http_code": 304}
             body = response.read().decode("utf-8")
             payload = json.loads(body)
             if not payload:
@@ -186,14 +198,15 @@ def _fetch_latest_release(
                 f"github_release selected release: tag={release.get('tag_name')} id={release.get('id')}",
             )
             release["_etag"] = response.headers.get("ETag")
-            return release
+            return release, {"duration_s": elapsed, "http_code": response.status}
     except urllib.error.HTTPError as exc:
+        elapsed = time.perf_counter() - started
         _append_log(
             stderr_log_path,
             f"github_release API error: code={exc.code} repo={repo}",
         )
         if exc.code == 304:
-            return None
+            return None, {"duration_s": elapsed, "http_code": 304}
         if exc.code == 404:
             raise RuntimeError(
                 f"GitHub API error: 404 (check repo '{repo}')"

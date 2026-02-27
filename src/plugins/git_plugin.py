@@ -2,9 +2,10 @@ import hashlib
 import os
 import shutil
 import subprocess
+import time
 from typing import Any, Dict, Optional
 
-from ..core import Plugin, RemoteResource, ResourceListing, _append_log
+from ..core import Plugin, RemoteResource, ResourceListing, _append_log, _log_subprocess_command
 
 
 class GitPlugin(Plugin):
@@ -29,7 +30,11 @@ class GitPlugin(Plugin):
         versions = local_state.get("versions", {})
         local_version = versions.get(resource_key)
         job_env = job.get("env")
-        ls_remote = _run_ls_remote(url, job_env)
+        ls_remote, ls_remote_timing = _run_ls_remote(
+            url,
+            job_env,
+            job.get("stdout_log_path"),
+        )
         remote_version = hashlib.md5(ls_remote).hexdigest()
 
         resource = RemoteResource(
@@ -41,6 +46,7 @@ class GitPlugin(Plugin):
                 "url": url,
                 "ls_remote": ls_remote,
                 "env": job_env,
+                "otel_timings": {"ls_remote": ls_remote_timing} if ls_remote_timing else {},
                 "stdout_log_path": job.get("stdout_log_path"),
                 "stderr_log_path": job.get("stderr_log_path"),
             },
@@ -55,6 +61,12 @@ class GitPlugin(Plugin):
             if os.path.exists(repo_dir):
                 shutil.rmtree(repo_dir)
             os.makedirs(os.path.dirname(repo_dir), exist_ok=True)
+            _log_subprocess_command(
+                resource.meta.get("stdout_log_path"),
+                ["git", "clone", "--mirror", url, repo_dir],
+                shell=False,
+            )
+            started = time.perf_counter()
             result = subprocess.run(
                 ["git", "clone", "--mirror", url, repo_dir],
                 capture_output=True,
@@ -62,7 +74,15 @@ class GitPlugin(Plugin):
                 check=False,
                 env=resource.meta.get("env"),
             )
+            elapsed = time.perf_counter() - started
+            phase = "clone"
         else:
+            _log_subprocess_command(
+                resource.meta.get("stdout_log_path"),
+                ["git", "-C", repo_dir, "remote", "update", "--prune"],
+                shell=False,
+            )
+            started = time.perf_counter()
             result = subprocess.run(
                 ["git", "-C", repo_dir, "remote", "update", "--prune"],
                 capture_output=True,
@@ -70,6 +90,13 @@ class GitPlugin(Plugin):
                 check=False,
                 env=resource.meta.get("env"),
             )
+            elapsed = time.perf_counter() - started
+            phase = "update"
+        timings = resource.meta.setdefault("otel_timings", {})
+        timings[phase] = {
+            "duration_s": elapsed,
+            "return_code": result.returncode,
+        }
         _append_log(resource.meta.get("stdout_log_path"), result.stdout)
         _append_log(resource.meta.get("stderr_log_path"), result.stderr)
         if result.returncode != 0:
@@ -83,14 +110,24 @@ class GitPlugin(Plugin):
         return f"git plugin error: {exc}"
 
 
-def _run_ls_remote(url: str, env: Optional[Dict[str, Any]]) -> bytes:
+def _run_ls_remote(
+    url: str,
+    env: Optional[Dict[str, Any]],
+    stdout_log_path: Optional[str],
+) -> tuple[bytes, Dict[str, float | int]]:
+    _log_subprocess_command(stdout_log_path, ["git", "ls-remote", url], shell=False)
+    started = time.perf_counter()
     result = subprocess.run(
         ["git", "ls-remote", url], capture_output=True, check=False, env=env
     )
+    elapsed = time.perf_counter() - started
     if result.returncode != 0:
         stderr = result.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(stderr or "git ls-remote failed")
-    return result.stdout
+    return result.stdout, {
+        "duration_s": elapsed,
+        "return_code": result.returncode,
+    }
 
 
 def _is_abs_path(path: str) -> bool:

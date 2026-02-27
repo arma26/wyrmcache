@@ -1,8 +1,15 @@
 import hashlib
 import subprocess
+import time
 from typing import Any, Dict, Optional
 
-from ..core import Plugin, RemoteResource, ResourceListing, _append_log
+from ..core import (
+    Plugin,
+    RemoteResource,
+    ResourceListing,
+    _append_log,
+    _log_subprocess_command,
+)
 
 
 class ShellPlugin(Plugin):
@@ -27,7 +34,11 @@ class ShellPlugin(Plugin):
         versions = local_state.get("versions", {})
         local_version = versions.get(resource_key)
         job_env = job.get("env")
-        remote_version = _fetch_version(job.get("version_command"), job_env)
+        remote_version, version_timing = _fetch_version(
+            job.get("version_command"),
+            job_env,
+            job.get("stdout_log_path"),
+        )
 
         resource = RemoteResource(
             key=resource_key,
@@ -37,6 +48,7 @@ class ShellPlugin(Plugin):
             meta={
                 "command": command,
                 "env": job_env,
+                "otel_timings": {"version_command": version_timing} if version_timing else {},
                 "stdout_log_path": job.get("stdout_log_path"),
                 "stderr_log_path": job.get("stderr_log_path"),
             },
@@ -45,6 +57,8 @@ class ShellPlugin(Plugin):
 
     def fetch(self, resource: RemoteResource, temp_path: str) -> None:
         command = resource.meta["command"]
+        _log_subprocess_command(resource.meta.get("stdout_log_path"), command, shell=True)
+        started = time.perf_counter()
         result = subprocess.run(
             command,
             shell=True,
@@ -52,6 +66,12 @@ class ShellPlugin(Plugin):
             check=False,
             env=resource.meta.get("env"),
         )
+        elapsed = time.perf_counter() - started
+        timings = resource.meta.setdefault("otel_timings", {})
+        timings["command"] = {
+            "duration_s": elapsed,
+            "return_code": result.returncode,
+        }
         _append_log(resource.meta.get("stdout_log_path"), result.stdout)
         _append_log(resource.meta.get("stderr_log_path"), result.stderr)
         if result.returncode != 0:
@@ -64,9 +84,15 @@ class ShellPlugin(Plugin):
         return f"shell plugin error: {exc}"
 
 
-def _fetch_version(version_command: Optional[str], env: Optional[Dict[str, Any]]) -> Optional[str]:
+def _fetch_version(
+    version_command: Optional[str],
+    env: Optional[Dict[str, Any]],
+    stdout_log_path: Optional[str],
+) -> tuple[Optional[str], Optional[Dict[str, float | int]]]:
     if not version_command:
-        return None
+        return None, None
+    _log_subprocess_command(stdout_log_path, version_command, shell=True)
+    started = time.perf_counter()
     result = subprocess.run(
         version_command,
         shell=True,
@@ -74,10 +100,14 @@ def _fetch_version(version_command: Optional[str], env: Optional[Dict[str, Any]]
         check=False,
         env=env,
     )
+    elapsed = time.perf_counter() - started
     if result.returncode != 0:
         stderr = result.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(stderr or "shell version command failed")
-    return hashlib.md5(result.stdout).hexdigest()
+    return hashlib.md5(result.stdout).hexdigest(), {
+        "duration_s": elapsed,
+        "return_code": result.returncode,
+    }
 
 
 def _is_abs_path(path: str) -> bool:

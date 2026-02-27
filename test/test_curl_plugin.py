@@ -6,6 +6,7 @@ from unittest import mock
 
 from src.core import StateStore, run_job
 from src.plugins.curl_plugin import CurlPlugin
+from src.plugins.curl_plugin import _extract_timing_metrics
 from test.test_base import LoggedTestCase
 
 
@@ -40,6 +41,17 @@ def _find_download(root: str, relative_path: str) -> str:
 
 
 class TestCurlPlugin(LoggedTestCase):
+    def test_extract_timing_metrics_parses_writeout(self):
+        metrics = _extract_timing_metrics(
+            "curl timing phase=get dns=0.001 connect=0.002 tls=0.010 "
+            "ttfb=0.050 total=1.234 speed=12345.0 http_code=200\n"
+        )
+        self.assertIsNotNone(metrics)
+        assert metrics is not None
+        self.assertEqual(metrics["phase"], "get")
+        self.assertEqual(metrics["http_code"], 200)
+        self.assertEqual(metrics["total"], 1.234)
+
     def test_curl_plugin_applies_timeout(self):
         plugin = CurlPlugin()
         job = {
@@ -230,6 +242,63 @@ class TestCurlPlugin(LoggedTestCase):
         self.assertIn("agent-test", seen["get"])
         self.assertIn("--retry", seen["get"])
         self.assertIn("2", seen["get"])
+
+    def test_curl_plugin_log_timing_adds_writeout_for_head_and_get(self):
+        plugin = CurlPlugin()
+        job = {
+            "plugin": "curl",
+            "url": "https://example.com/file",
+            "dest": "file.txt",
+            "log_timing": True,
+        }
+
+        seen = {"head": None, "get": None}
+
+        def _run(cmd, capture_output, text, **kwargs):
+            _ = capture_output, text, kwargs
+            if "-I" in cmd:
+                seen["head"] = list(cmd)
+                header_path = cmd[cmd.index("-D") + 1]
+                with open(header_path, "w", encoding="utf-8") as handle:
+                    handle.write("HTTP/1.1 200 OK\nETag: \"etag\"\n")
+                return mock.Mock(returncode=0, stderr="", stdout="")
+            seen["get"] = list(cmd)
+            out_path = cmd[cmd.index("-o") + 1]
+            with open(out_path, "w", encoding="utf-8") as handle:
+                handle.write("payload")
+            return mock.Mock(returncode=0, stderr="", stdout="")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("subprocess.run", side_effect=_run):
+                result = run_job(plugin, job, state, downloads)
+            self.assertTrue(result.updated)
+
+        self.assertIsNotNone(seen["head"])
+        self.assertIsNotNone(seen["get"])
+        self.assertIn("-w", seen["head"])
+        self.assertIn("-w", seen["get"])
+        head_writeout = seen["head"][seen["head"].index("-w") + 1]
+        get_writeout = seen["get"][seen["get"].index("-w") + 1]
+        self.assertIn("phase=head", head_writeout)
+        self.assertIn("phase=get", get_writeout)
+
+    def test_curl_plugin_rejects_invalid_log_timing(self):
+        plugin = CurlPlugin()
+        job = {
+            "plugin": "curl",
+            "url": "https://example.com/file",
+            "dest": "file.txt",
+            "log_timing": "yes",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+            with self.assertRaises(RuntimeError):
+                run_job(plugin, job, state, downloads)
 
     def test_curl_plugin_downloads_and_tracks_etag(self):
         """Downloads content and stores etag."""

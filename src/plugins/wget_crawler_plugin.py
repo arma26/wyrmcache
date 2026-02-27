@@ -2,9 +2,17 @@ import hashlib
 import os
 import shlex
 import subprocess
+import time
 from typing import Any, Dict, List
 
-from ..core import Plugin, RemoteResource, ResourceListing, ensure_dir, _append_log
+from ..core import (
+    Plugin,
+    RemoteResource,
+    ResourceListing,
+    ensure_dir,
+    _append_log,
+    _log_subprocess_command,
+)
 
 
 class WgetCrawlerPlugin(Plugin):
@@ -38,7 +46,7 @@ class WgetCrawlerPlugin(Plugin):
                 job.get("output_dir", "."), _log_path_for_dest(dest)
             )
         _ensure_output_dirs(job_with_log, dest)
-        output = _run_spider(url, job_with_log)
+        output, spider_timing = _run_spider(url, job_with_log)
         remote_version = hashlib.md5(output).hexdigest()
 
         resource = RemoteResource(
@@ -49,6 +57,7 @@ class WgetCrawlerPlugin(Plugin):
             meta={
                 "url": url,
                 "job": job,
+                "otel_timings": {"spider": spider_timing} if spider_timing else {},
                 "stdout_log_path": job.get("stdout_log_path"),
                 "stderr_log_path": job.get("stderr_log_path"),
             },
@@ -62,7 +71,9 @@ class WgetCrawlerPlugin(Plugin):
                 job.get("output_dir", "."), _log_path_for_dest(resource.relative_path)
             )
         _ensure_output_dirs(job, resource.relative_path)
-        output = _run_spider(resource.meta["url"], job)
+        output, spider_timing = _run_spider(resource.meta["url"], job)
+        timings = resource.meta.setdefault("otel_timings", {})
+        timings["spider"] = spider_timing
         _append_log(resource.meta.get("stdout_log_path"), output)
         with open(temp_path, "wb") as handle:
             handle.write(output)
@@ -71,13 +82,15 @@ class WgetCrawlerPlugin(Plugin):
         return f"wget_crawler plugin error: {exc}"
 
 
-def _run_spider(url: str, job: Dict[str, Any]) -> bytes:
+def _run_spider(url: str, job: Dict[str, Any]) -> tuple[bytes, Dict[str, float | int]]:
     cmd = ["wget", "--no-verbose"]
     extra_args = _normalize_wget_args(job.get("wget_args", job.get("args")))
     cmd.extend(extra_args)
     cmd.append(url)
 
     cwd = job.get("output_dir")
+    _log_subprocess_command(job.get("stdout_log_path"), cmd, shell=False)
+    started = time.perf_counter()
     result = subprocess.run(
         cmd,
         capture_output=True,
@@ -85,6 +98,7 @@ def _run_spider(url: str, job: Dict[str, Any]) -> bytes:
         cwd=cwd,
         env=job.get("env"),
     )
+    elapsed = time.perf_counter() - started
     log_path = job.get("wget_log_path")
     if log_path:
         try:
@@ -97,7 +111,10 @@ def _run_spider(url: str, job: Dict[str, Any]) -> bytes:
         if not job.get("ignore_wget_exit_codes"):
             stderr = result.stderr.decode("utf-8", errors="replace").strip()
             raise RuntimeError(stderr or "wget spider failed")
-    return result.stdout + result.stderr
+    return result.stdout + result.stderr, {
+        "duration_s": elapsed,
+        "return_code": result.returncode,
+    }
 
 
 def _is_abs_path(path: str) -> bool:

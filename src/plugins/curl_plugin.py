@@ -5,7 +5,25 @@ import tempfile
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
-from ..core import Plugin, RemoteResource, ResourceListing, _append_log, _frequency_seconds
+from ..core import (
+    Plugin,
+    RemoteResource,
+    ResourceListing,
+    _append_log,
+    _frequency_seconds,
+    _log_subprocess_command,
+)
+
+CURL_TIMING_TEMPLATE = (
+    "curl timing phase=__PHASE__ "
+    "dns=%{time_namelookup} "
+    "connect=%{time_connect} "
+    "tls=%{time_appconnect} "
+    "ttfb=%{time_starttransfer} "
+    "total=%{time_total} "
+    "speed=%{speed_download} "
+    "http_code=%{http_code}\\n"
+)
 
 
 class CurlPlugin(Plugin):
@@ -32,13 +50,16 @@ class CurlPlugin(Plugin):
         user_agent = str(job.get("user_agent") or "wyrmcache")
         curl_args = _normalize_curl_args(job.get("curl_args"))
         timeout = _normalize_timeout(job.get("timeout", job.get("timeout_seconds", 300)))
-        remote_version = _fetch_remote_version(
+        log_timing = _normalize_log_timing(job.get("log_timing", False))
+        remote_version, head_timing = _fetch_remote_version(
             url,
             local_version,
             job_env,
             user_agent,
             curl_args,
             timeout,
+            log_timing,
+            job.get("stdout_log_path"),
         )
 
         resource = RemoteResource(
@@ -52,6 +73,8 @@ class CurlPlugin(Plugin):
                 "user_agent": user_agent,
                 "curl_args": curl_args,
                 "timeout": timeout,
+                "log_timing": log_timing,
+                "otel_timings": {"head": head_timing} if head_timing else {},
                 "stdout_log_path": job.get("stdout_log_path"),
                 "stderr_log_path": job.get("stderr_log_path"),
             },
@@ -62,8 +85,11 @@ class CurlPlugin(Plugin):
         url = resource.meta["url"]
         cmd = ["curl", "-sS", "-L", "-A", resource.meta.get("user_agent", "wyrmcache")]
         cmd.extend(resource.meta.get("curl_args") or [])
+        if resource.meta.get("log_timing", False):
+            cmd.extend(["-w", CURL_TIMING_TEMPLATE.replace("__PHASE__", "get")])
         cmd.extend(["-o", temp_path, url])
         timeout = resource.meta.get("timeout", 300)
+        _log_subprocess_command(resource.meta.get("stdout_log_path"), cmd, shell=False)
         try:
             result = subprocess.run(
                 cmd,
@@ -79,6 +105,10 @@ class CurlPlugin(Plugin):
             raise RuntimeError(f"curl timed out after {timeout} seconds") from exc
         _append_log(resource.meta.get("stdout_log_path"), result.stdout)
         _append_log(resource.meta.get("stderr_log_path"), result.stderr)
+        get_timing = _extract_timing_metrics(result.stdout)
+        if get_timing:
+            timings = resource.meta.setdefault("otel_timings", {})
+            timings["get"] = get_timing
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "curl failed")
 
@@ -118,17 +148,22 @@ def _fetch_remote_version(
     user_agent: str,
     curl_args: list[str],
     timeout: Optional[float],
-) -> Optional[str]:
+    log_timing: bool,
+    stdout_log_path: Optional[str],
+) -> tuple[Optional[str], Optional[Dict[str, float | int | str]]]:
     headers_path = _temp_headers_path()
     try:
         cmd = ["curl", "-sS", "-I", "-L", "-A", user_agent]
         cmd.extend(curl_args)
+        if log_timing:
+            cmd.extend(["-w", CURL_TIMING_TEMPLATE.replace("__PHASE__", "head")])
         cmd.extend(["-D", headers_path, "-o", os.devnull, url])
         if_none_match, if_modified_since = _conditional_headers(local_version)
         if if_none_match:
             cmd.extend(["-H", f"If-None-Match: {if_none_match}"])
         if if_modified_since:
             cmd.extend(["-H", f"If-Modified-Since: {if_modified_since}"])
+        _log_subprocess_command(stdout_log_path, cmd, shell=False)
         try:
             result = subprocess.run(
                 cmd,
@@ -146,6 +181,7 @@ def _fetch_remote_version(
             ) from exc
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "curl failed")
+        timing = _extract_timing_metrics(result.stdout)
         with open(headers_path, "r", encoding="utf-8") as handle:
             headers = handle.read()
     finally:
@@ -153,9 +189,9 @@ def _fetch_remote_version(
 
     status = _parse_status(headers)
     if status == 304:
-        return local_version
+        return local_version, timing
     if status and 200 <= status < 300:
-        return _version_from_headers(headers)
+        return _version_from_headers(headers), timing
     raise RuntimeError(f"unexpected HTTP status: {status}")
 
 
@@ -243,3 +279,40 @@ def _normalize_timeout(timeout: Any) -> Optional[float]:
             "curl plugin timeout must be null, 0, a positive number, or frequency syntax (for example: 'minute', '2.5 days')"
         )
     return normalized
+
+
+def _normalize_log_timing(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    raise ValueError("curl plugin log_timing must be a boolean when provided")
+
+
+def _extract_timing_metrics(output: Any) -> Optional[Dict[str, float | int | str]]:
+    if not output:
+        return None
+    text = str(output)
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line.startswith("curl timing "):
+            continue
+        fields = line.split()
+        metrics: Dict[str, float | int | str] = {}
+        for field in fields[2:]:
+            if "=" not in field:
+                continue
+            key, value = field.split("=", 1)
+            if key == "phase":
+                metrics[key] = value
+                continue
+            if key == "http_code":
+                try:
+                    metrics[key] = int(value)
+                except ValueError:
+                    metrics[key] = value
+                continue
+            try:
+                metrics[key] = float(value)
+            except ValueError:
+                metrics[key] = value
+        return metrics
+    return None

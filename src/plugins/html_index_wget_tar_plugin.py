@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -14,7 +15,7 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Tuple
 
-from ..core import Plugin, RemoteResource, ResourceListing, _append_log
+from ..core import Plugin, RemoteResource, ResourceListing, _append_log, _log_subprocess_command
 
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -45,7 +46,7 @@ class HtmlIndexWgetTarPlugin(Plugin):
         curl_args = _normalize_command_args(job.get("curl_args"), "curl_args")
         wget_args = _normalize_command_args(job.get("wget_args"), "wget_args")
 
-        links = _fetch_links(
+        links, index_timing = _fetch_links(
             index_url,
             job.get("index_html_file"),
             job.get("env"),
@@ -86,6 +87,7 @@ class HtmlIndexWgetTarPlugin(Plugin):
                         "resolve_host": resolve_host,
                         "resolve_ip": resolve_ip,
                         "wget_args": wget_args,
+                        "otel_timings": {"index_fetch": index_timing} if index_timing else {},
                     },
                 )
             ]
@@ -104,7 +106,7 @@ class HtmlIndexWgetTarPlugin(Plugin):
 
         staging_root = tempfile.mkdtemp(prefix=".html-index-wget-")
         try:
-            _wget_directory(
+            wget_timing = _wget_directory(
                 selected_url,
                 staging_root,
                 artifact_globs,
@@ -119,7 +121,15 @@ class HtmlIndexWgetTarPlugin(Plugin):
             files = _collect_files(staging_root, artifact_globs)
             if not files:
                 raise RuntimeError("No artifacts downloaded for selected directory")
+            tar_started = time.perf_counter()
             _write_tar(temp_path, staging_root, files)
+            tar_elapsed = time.perf_counter() - tar_started
+            timings = resource.meta.setdefault("otel_timings", {})
+            timings["wget"] = wget_timing
+            timings["tar"] = {
+                "duration_s": tar_elapsed,
+                "file_count": len(files),
+            }
         finally:
             shutil.rmtree(staging_root, ignore_errors=True)
 
@@ -166,12 +176,13 @@ def _fetch_links(
     resolve_host: Optional[str] = None,
     resolve_ip: Optional[str] = None,
     curl_args: Optional[List[str]] = None,
-) -> List[IndexLink]:
+) -> tuple[List[IndexLink], Optional[Dict[str, float | int]]]:
+    started = time.perf_counter()
     if index_html_file:
         with open(index_html_file, "r", encoding="utf-8") as handle:
             body = handle.read()
     elif resolve_host and resolve_ip:
-        body = _fetch_index_with_curl(
+        body, curl_timing = _fetch_index_with_curl(
             url,
             env,
             user_agent,
@@ -181,15 +192,19 @@ def _fetch_links(
             resolve_ip,
             curl_args or [],
         )
+        return _parse_links(body), curl_timing
     else:
         request = urllib.request.Request(url, headers={"User-Agent": user_agent})
         try:
+            request_started = time.perf_counter()
             with urllib.request.urlopen(request, timeout=30) as response:
                 body = response.read().decode("utf-8", errors="replace")
+                elapsed = time.perf_counter() - request_started
+                timing = {"duration_s": elapsed, "http_code": response.status}
         except urllib.error.HTTPError as exc:
             if exc.code != 403:
                 raise
-            body = _fetch_index_with_curl(
+            body, curl_timing = _fetch_index_with_curl(
                 url,
                 env,
                 user_agent,
@@ -199,6 +214,13 @@ def _fetch_links(
                 resolve_ip,
                 curl_args or [],
             )
+            return _parse_links(body), curl_timing
+        return _parse_links(body), timing
+    elapsed = time.perf_counter() - started
+    return _parse_links(body), {"duration_s": elapsed, "http_code": 200}
+
+
+def _parse_links(body: str) -> List[IndexLink]:
     parser = _LinkParser()
     parser.feed(body)
     return parser.links
@@ -312,7 +334,7 @@ def _fetch_index_with_curl(
     resolve_host: Optional[str] = None,
     resolve_ip: Optional[str] = None,
     curl_args: Optional[List[str]] = None,
-) -> str:
+) -> tuple[str, Dict[str, float | int]]:
     cmd = ["curl", "-fsSL", "-A", user_agent]
     if curl_args:
         cmd.extend(curl_args)
@@ -320,6 +342,8 @@ def _fetch_index_with_curl(
     if resolve_host and resolve_ip:
         cmd.extend(["--resolve", f"{resolve_host}:443:{resolve_ip}"])
         cmd.extend(["--resolve", f"{resolve_host}:80:{resolve_ip}"])
+    _log_subprocess_command(stdout_log_path, cmd, shell=False)
+    started = time.perf_counter()
     result = subprocess.run(
         cmd,
         capture_output=True,
@@ -327,6 +351,7 @@ def _fetch_index_with_curl(
         check=False,
         env=_subprocess_env(env),
     )
+    elapsed = time.perf_counter() - started
     _append_log(stdout_log_path, result.stdout)
     _append_log(stderr_log_path, result.stderr)
     if result.returncode != 0:
@@ -335,7 +360,10 @@ def _fetch_index_with_curl(
                 "curl index fetch returned 403; set index_html_file to use a local snapshot"
             )
         raise RuntimeError(result.stderr.strip() or "curl failed to fetch html index")
-    return result.stdout
+    return result.stdout, {
+        "duration_s": elapsed,
+        "return_code": result.returncode,
+    }
 
 
 def _wget_directory(
@@ -349,7 +377,7 @@ def _wget_directory(
     resolve_host: Optional[str],
     resolve_ip: Optional[str],
     wget_args: List[str],
-) -> None:
+) -> Dict[str, float | int]:
     wget_bin = _resolve_wget_binary()
     cmd = [
         wget_bin,
@@ -376,6 +404,8 @@ def _wget_directory(
         cmd.extend(["--header", f"Host: {resolve_host}"])
         cmd.append("--no-check-certificate")
     cmd.append(target_url)
+    _log_subprocess_command(stdout_log_path, cmd, shell=False)
+    started = time.perf_counter()
     result = subprocess.run(
         cmd,
         capture_output=True,
@@ -383,10 +413,15 @@ def _wget_directory(
         check=False,
         env=_subprocess_env(env),
     )
+    elapsed = time.perf_counter() - started
     _append_log(stdout_log_path, result.stdout)
     _append_log(stderr_log_path, result.stderr)
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip() or "wget failed")
+    return {
+        "duration_s": elapsed,
+        "return_code": result.returncode,
+    }
 
 
 def _resolve_wget_binary() -> str:

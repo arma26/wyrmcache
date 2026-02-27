@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -506,6 +507,7 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
                     plugin.fetch(resource, temp_path)
                 except Exception as exc:
                     raise RuntimeError(plugin.format_error(exc)) from exc
+                _set_plugin_timing_attributes(download_span, resource.meta.get("otel_timings"))
 
                 if _version_override_says_same(
                     job_config.get("version_compare_command"),
@@ -650,6 +652,23 @@ def _append_log(path: Optional[str], data: Any) -> None:
             handle.write("\n")
 
 
+def _format_command(command: Any, shell: bool) -> str:
+    if shell and isinstance(command, str):
+        return command
+    if isinstance(command, (list, tuple)):
+        parts = [str(item) for item in command]
+        return shlex.join(parts)
+    return str(command)
+
+
+def _log_subprocess_command(
+    stdout_log_path: Optional[str],
+    command: Any,
+    shell: bool = False,
+) -> None:
+    _append_log(stdout_log_path, f"command: {_format_command(command, shell)}")
+
+
 def _cleanup_temp_root(temp_root: Optional[str], job_name: str) -> None:
     if not temp_root or not job_name:
         return
@@ -684,6 +703,7 @@ def _run_command(
     """Run a shell command and raise if it fails."""
     if not command:
         return
+    _log_subprocess_command(stdout_log_path, command, shell=True)
     result = subprocess.run(
         command,
         shell=True,
@@ -697,6 +717,22 @@ def _run_command(
     if result.returncode != 0:
         stderr = result.stderr.strip() or result.stdout.strip()
         raise RuntimeError(f"{label} failed: {stderr or 'command failed'}")
+
+
+def _set_plugin_timing_attributes(
+    span: Any,
+    timings: Any,
+) -> None:
+    if span is None or not isinstance(timings, dict):
+        return
+    for phase, metrics in timings.items():
+        if not isinstance(phase, str) or not isinstance(metrics, dict):
+            continue
+        for key, value in metrics.items():
+            if key == "phase":
+                continue
+            if isinstance(value, (bool, int, float, str)):
+                span.set_attribute(f"plugin.timing.{phase}.{key}", value)
 
 
 def _version_override_says_same(
@@ -726,6 +762,7 @@ def _version_override_says_same(
         merged_env["LOCAL_VERSION"] = local_version
     if remote_version is not None:
         merged_env["REMOTE_VERSION"] = remote_version
+    _log_subprocess_command(stdout_log_path, command, shell=True)
     result = subprocess.run(
         command,
         shell=True,
