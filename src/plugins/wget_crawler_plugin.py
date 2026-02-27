@@ -10,7 +10,7 @@ from ..core import (
     ensure_dir,
     resolve_job_cwd,
 )
-from .common import record_timing, run_logged_subprocess
+from .common import is_abs_path, record_timing, run_logged_subprocess
 
 
 class WgetCrawlerPlugin(Plugin):
@@ -26,10 +26,10 @@ class WgetCrawlerPlugin(Plugin):
         dest = job.get("dest") or "spider.log"
         dest_dir = job.get("dest_dir")
         if dest_dir:
-            if _is_abs_path(dest_dir):
+            if is_abs_path(dest_dir):
                 raise ValueError("wget_crawler plugin dest_dir must be a relative path")
             dest = os.path.join(dest_dir, dest)
-        if _is_abs_path(dest):
+        if is_abs_path(dest):
             raise ValueError("wget_crawler plugin dest must be a relative path")
 
         job_name = job.get("name", job.get("plugin", "job"))
@@ -112,12 +112,6 @@ def _run_spider(url: str, job: Dict[str, Any]) -> tuple[bytes, Dict[str, float |
             stderr = result.stderr.decode("utf-8", errors="replace").strip()
             raise RuntimeError(stderr or "wget spider failed")
     return result.stdout + result.stderr, timing
-
-
-def _is_abs_path(path: str) -> bool:
-    return path.startswith("/") or path.startswith("\\")
-
-
 def _normalize_wget_args(extra_args: Any) -> List[str]:
     if extra_args is None:
         return []

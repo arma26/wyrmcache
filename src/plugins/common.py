@@ -56,3 +56,7 @@ def record_timing(
     payload = dict(timing)
     payload.pop("phase", None)
     timings[phase] = payload
+
+
+def is_abs_path(path: str) -> bool:
+    return path.startswith("/") or path.startswith("\\")

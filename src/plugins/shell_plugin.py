@@ -7,7 +7,7 @@ from ..core import (
     ResourceListing,
     resolve_job_cwd,
 )
-from .common import record_timing, run_logged_subprocess
+from .common import is_abs_path, record_timing, run_logged_subprocess
 
 
 class ShellPlugin(Plugin):
@@ -23,7 +23,7 @@ class ShellPlugin(Plugin):
         dest = job.get("dest")
         if not dest:
             raise ValueError("shell plugin requires 'dest'")
-        if _is_abs_path(dest):
+        if is_abs_path(dest):
             raise ValueError("shell plugin dest must be a relative path")
 
         job_name = job.get("name", job.get("plugin", "job"))
@@ -107,7 +107,3 @@ def _fetch_version(
         stderr = result.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(stderr or "shell version command failed")
     return hashlib.md5(result.stdout).hexdigest(), timing
-
-
-def _is_abs_path(path: str) -> bool:
-    return path.startswith("/") or path.startswith("\\")

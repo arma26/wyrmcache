@@ -9,7 +9,7 @@ from ..core import (
     ResourceListing,
     resolve_job_cwd,
 )
-from .common import record_timing, run_logged_subprocess
+from .common import is_abs_path, record_timing, run_logged_subprocess
 
 
 class GitPlugin(Plugin):
@@ -25,7 +25,7 @@ class GitPlugin(Plugin):
         dest = job.get("dest")
         if not dest:
             raise ValueError("git plugin requires 'dest'")
-        if _is_abs_path(dest):
+        if is_abs_path(dest):
             raise ValueError("git plugin dest must be a relative path")
 
         job_name = job.get("name", job.get("plugin", "job"))
@@ -134,12 +134,6 @@ def _run_ls_remote(
         stderr = result.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(stderr or "git ls-remote failed")
     return result.stdout, timing
-
-
-def _is_abs_path(path: str) -> bool:
-    return path.startswith("/") or path.startswith("\\")
-
-
 def _normalize_shallow_options(job: Dict[str, Any]) -> tuple[bool, Optional[int]]:
     shallow_value = job.get("shallow", False)
     if not isinstance(shallow_value, bool):
