@@ -26,7 +26,7 @@ test: test-core test-notifications
 test-all: test-configs test-scenarios test
 
 test-core:
-	uv run python -m unittest discover -s test
+	PYTHONPATH="" uv run --active python -m unittest discover -s test -t .
 
 test-scenarios:
 	uv run python -m unittest test.test_github_plugin test.test_wget_crawler_plugin

@@ -117,8 +117,17 @@ class TestGitPlugin(LoggedTestCase):
 
         seen_cmds = []
 
-        def _run(cmd, capture_output, text=True, check=False, env=None, cwd=None):
-            _ = (capture_output, text, check, env, cwd)
+        def _run(
+            cmd,
+            shell=False,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=None,
+            cwd=None,
+            timeout=None,
+        ):
+            _ = (shell, capture_output, text, check, env, cwd, timeout)
             seen_cmds.append(cmd)
             return mock.Mock(returncode=0, stdout="", stderr="")
 
@@ -169,6 +178,47 @@ class TestGitPlugin(LoggedTestCase):
         }
         with self.assertRaisesRegex(ValueError, "depth must be a positive integer"):
             plugin.list_resources(job, {})
+
+    def test_git_plugin_logs_ls_remote_streams(self):
+        plugin = GitPlugin()
+        with tempfile.TemporaryDirectory() as tmp:
+            stdout_log = os.path.join(tmp, "stdout.log")
+            stderr_log = os.path.join(tmp, "stderr.log")
+            job = {
+                "plugin": "git",
+                "url": "https://example.com/repo.git",
+                "dest": "repos/example.git",
+                "stdout_log_path": stdout_log,
+                "stderr_log_path": stderr_log,
+            }
+
+            def _run(
+                cmd,
+                shell=False,
+                capture_output=True,
+                text=False,
+                check=False,
+                env=None,
+                cwd=None,
+                timeout=None,
+            ):
+                _ = shell, capture_output, text, check, env, cwd, timeout
+                return mock.Mock(
+                    returncode=0,
+                    stdout=b"deadbeef refs/heads/main\n",
+                    stderr=b"ls-remote warning\n",
+                )
+
+            with mock.patch("subprocess.run", side_effect=_run):
+                listing = plugin.list_resources(job, {"versions": {}})
+            self.assertEqual(len(listing.resources), 1)
+            with open(stdout_log, "r", encoding="utf-8") as handle:
+                stdout_data = handle.read()
+            with open(stderr_log, "r", encoding="utf-8") as handle:
+                stderr_data = handle.read()
+            self.assertIn("command: git ls-remote https://example.com/repo.git", stdout_data)
+            self.assertIn("refs/heads/main", stdout_data)
+            self.assertIn("ls-remote warning", stderr_data)
 
 
 if __name__ == "__main__":

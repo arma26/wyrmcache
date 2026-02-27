@@ -40,6 +40,7 @@ class ShellPlugin(Plugin):
             job.get("version_command"),
             job_env,
             job.get("stdout_log_path"),
+            job.get("stderr_log_path"),
             job_cwd,
         )
 
@@ -93,6 +94,7 @@ def _fetch_version(
     version_command: Optional[str],
     env: Optional[Dict[str, Any]],
     stdout_log_path: Optional[str],
+    stderr_log_path: Optional[str],
     cwd: Optional[str],
 ) -> tuple[Optional[str], Optional[Dict[str, float | int]]]:
     if not version_command:
@@ -107,6 +109,8 @@ def _fetch_version(
         env=env,
         cwd=cwd,
     )
+    _append_log(stdout_log_path, result.stdout)
+    _append_log(stderr_log_path, result.stderr)
     elapsed = time.perf_counter() - started
     if result.returncode != 0:
         stderr = result.stderr.decode("utf-8", errors="replace").strip()

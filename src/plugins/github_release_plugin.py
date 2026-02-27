@@ -7,6 +7,7 @@ import urllib.request
 from typing import Any, Dict, Optional
 
 from ..core import Plugin, RemoteResource, ResourceListing, _append_log
+from .common import record_timing
 
 
 class GitHubReleasePlugin(Plugin):
@@ -79,12 +80,13 @@ class GitHubReleasePlugin(Plugin):
                     meta={
                         "url": url,
                         "asset_name": name,
-                        "otel_timings": {"api": api_timing} if api_timing else {},
+                        "otel_timings": {},
                         "stdout_log_path": stdout_log_path,
                         "stderr_log_path": stderr_log_path,
                     },
                 )
             )
+            record_timing(resources[-1].meta, "api", api_timing)
 
         _append_log(
             stdout_log_path,
@@ -123,12 +125,16 @@ class GitHubReleasePlugin(Plugin):
             )
             raise
         elapsed = time.perf_counter() - started
-        timings = resource.meta.setdefault("otel_timings", {})
-        timings["download"] = {
+        record_timing(
+            resource.meta,
+            "download",
+            {
             "duration_s": elapsed,
             "bytes": total_bytes,
             "http_code": 200,
-        }
+            "return_code": 0,
+            },
+        )
         _append_log(
             stdout_log_path,
             f"github_release download complete: asset={asset_name} bytes={total_bytes}",

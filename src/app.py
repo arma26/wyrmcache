@@ -112,18 +112,44 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(job_defaults, dict):
         raise ValueError("Config job_defaults must be a mapping when provided")
 
-    jobs = config.get("jobs", [])
+    allow_multiple_prunes = bool(config.get("allow_multiple_prunes", False))
+    normalized_jobs = _normalize_job_sequence(
+        config.get("jobs"),
+        "jobs",
+        job_defaults,
+        allow_multiple_prunes,
+    )
+    normalized_triggers = _normalize_job_sequence(
+        config.get("trigger"),
+        "trigger",
+        job_defaults,
+        allow_multiple_prunes,
+    )
+    return {
+        **config,
+        "jobs": normalized_jobs,
+        "trigger": normalized_triggers,
+        "job_defaults": job_defaults,
+    }
+
+
+def _normalize_job_sequence(
+    value: Any,
+    field_name: str,
+    job_defaults: Dict[str, Any],
+    allow_multiple_prunes: bool,
+) -> List[Dict[str, Any]]:
+    jobs = value
     if jobs is None:
         jobs = []
     if not isinstance(jobs, list):
-        raise ValueError("Config jobs must be a list when provided")
+        raise ValueError(f"Config {field_name} must be a list when provided")
 
     normalized_jobs = []
     previous_job: Dict[str, Any] | None = None
-    allow_multiple_prunes = bool(config.get("allow_multiple_prunes", False))
     for job in jobs:
         if not isinstance(job, dict):
-            raise ValueError("Each job must be a mapping")
+            raise ValueError(f"Each {field_name} entry must be a mapping")
         job_copy = dict(job)
         extra: Dict[str, Any] = {}
         if allow_multiple_prunes and "allow_multiple_prunes" not in job_copy:
@@ -138,8 +164,7 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
         merged = dict(ChainMap(job_copy, extra, job_defaults, previous_filtered))
         normalized_jobs.append(merged)
         previous_job = merged
-
-    return {**config, "jobs": normalized_jobs, "job_defaults": job_defaults}
+    return normalized_jobs
 
 
 def _normalize_workspace_config(
@@ -189,27 +214,32 @@ def _normalize_workspace_config(
 
     workspace_fields: Dict[str, Any] = {}
     for key, value in normalized.items():
-        if key in {"jobs", "job_defaults", "env"}:
+        if key in {"jobs", "trigger", "job_defaults", "env"}:
             continue
         workspace_fields[key] = _interpolate_config(value, merged_workspace_env)
     artifacts = _normalize_artifacts(workspace_fields.get("artifacts"))
     workspace_fields["artifacts"] = artifacts
 
-    normalized_jobs = []
-    for job in normalized.get("jobs", []):
-        if "notifications" in job:
-            raise ValueError("Job notifications are not supported; use global only")
-        job_copy = dict(job)
-        _validate_job_config(job_copy)
-        job_copy = _apply_plugin_config(job_copy, global_plugin_config)
-        job_env = _normalize_env(job_copy.get("env"), merged_workspace_env)
-        merged_env = _merge_env(merged_workspace_env, job_env)
-        job_copy["env"] = merged_env
-        job_copy = _interpolate_config(job_copy, merged_env)
-        job_copy["notifications"] = _select_notifications(
-            job_copy, global_notifications
-        )
-        normalized_jobs.append(job_copy)
+    def normalize_workspace_jobs(entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        normalized_entries = []
+        for job in entries:
+            if "notifications" in job:
+                raise ValueError("Job notifications are not supported; use global only")
+            job_copy = dict(job)
+            _validate_job_config(job_copy)
+            job_copy = _apply_plugin_config(job_copy, global_plugin_config)
+            job_env = _normalize_env(job_copy.get("env"), merged_workspace_env)
+            merged_env = _merge_env(merged_workspace_env, job_env)
+            job_copy["env"] = merged_env
+            job_copy = _interpolate_config(job_copy, merged_env)
+            job_copy["notifications"] = _select_notifications(
+                job_copy, global_notifications
+            )
+            normalized_entries.append(job_copy)
+        return normalized_entries
+
+    normalized_jobs = normalize_workspace_jobs(normalized.get("jobs", []))
+    normalized_triggers = normalize_workspace_jobs(normalized.get("trigger", []))
 
     _validate_workspace_versioning(workspace_fields, job_defaults, normalized_jobs)
 
@@ -219,6 +249,7 @@ def _normalize_workspace_config(
         "env": merged_workspace_env,
         "job_defaults": job_defaults,
         "jobs": normalized_jobs,
+        "trigger": normalized_triggers,
         "allow_multiple_prunes": normalized.get("allow_multiple_prunes", False),
     }
 
@@ -270,6 +301,8 @@ def _validate_workspace_config(config: Dict[str, Any], index: int) -> None:
         )
     if "jobs" in config and not isinstance(config.get("jobs"), list):
         raise ValueError("Config jobs must be a list when provided")
+    if "trigger" in config and not isinstance(config.get("trigger"), list):
+        raise ValueError("Config trigger must be a list when provided")
     if "env_file" in config and not isinstance(config.get("env_file"), str):
         raise ValueError("Workspace env_file must be a string when provided")
     if "keep_failed_builds" in config and not isinstance(
@@ -406,6 +439,167 @@ def _print_disabled_workspace_jobs(workspace: Dict[str, Any]) -> int:
         )
         skipped += 1
     return skipped
+
+
+def _execute_workspace_jobs(
+    jobs: List[Dict[str, Any]],
+    *,
+    workspace_name: str,
+    run_stage_dir: str,
+    temp_root: str,
+    log_root: str,
+    error_log_path: str,
+    state: StateStore,
+    registry: PluginRegistry,
+    notification_queue: NotificationQueue,
+    args: argparse.Namespace,
+    tracer: Any | None,
+    name_width: int,
+    plugin_width: int,
+    status_width: int,
+    updated_width: int,
+) -> tuple[int, int, int, bool]:
+    errors = 0
+    total_changed = 0
+    total_skipped = 0
+    any_updated = False
+    for job in jobs:
+        job_config = dict(job)
+        job_config["temp_root"] = os.path.join(temp_root, ".tmp")
+        job_config["output_dir"] = run_stage_dir
+        job_config["keep_versions"] = None
+        job_config["use_epoch_dirs"] = False
+        job_name = job_config.get("name", job_config.get("plugin", "job"))
+        job_config["stdout_log_path"] = os.path.join(log_root, f"{job_name}.stdout.log")
+        job_config["stderr_log_path"] = os.path.join(log_root, f"{job_name}.stderr.log")
+        name = job_name
+        if not _is_job_enabled(job):
+            message = _colorize("Job disabled", "yellow")
+            plugin_name = job.get("plugin", "")
+            print(
+                f"{name.ljust(name_width)} "
+                f"{plugin_name.ljust(plugin_width)} "
+                f"{'skipped'.ljust(status_width)} "
+                f"{'False'.ljust(updated_width)} "
+                f"{message}"
+            )
+            total_skipped += 1
+            continue
+        plugin_name = job.get("plugin")
+        if not plugin_name:
+            print(_colorize(f"Job missing plugin: {name}", "red"), file=sys.stderr)
+            errors += 1
+            continue
+        with start_span(
+            tracer,
+            "wyrmcache.job",
+            {
+                "workspace.name": workspace_name,
+                "job.name": name,
+                "job.plugin": plugin_name,
+            },
+        ) as job_span:
+            failed_retry = int(job_config.get("failed_retry", 0))
+            attempt = 0
+            try:
+                plugin = registry.get(plugin_name)
+                job_key = job_key_for_config(job_config)
+                plugin_state = state.get_plugin_state(plugin_name)
+                previous_outcome = plugin_state.get("last_outcome", {}).get(job_key)
+                while True:
+                    try:
+                        result = run_job(plugin, job_config, state, run_stage_dir)
+                        break
+                    except Exception:
+                        if attempt >= failed_retry:
+                            raise
+                        attempt += 1
+                        print(
+                            _colorize(
+                                f"Retrying job after failure ({attempt}/{failed_retry})",
+                                "yellow",
+                            ),
+                            file=sys.stderr,
+                        )
+                message = result.message
+                if result.updated:
+                    message = _colorize(message, "green")
+                elif result.skipped:
+                    message = _colorize(message, "yellow")
+                print(
+                    f"{name.ljust(name_width)} "
+                    f"{plugin_name.ljust(plugin_width)} "
+                    f"{'ok'.ljust(status_width)} "
+                    f"{str(result.updated).ljust(updated_width)} "
+                    f"{message}"
+                )
+                _print_job_logs(
+                    args.debug_job_logs,
+                    "ok",
+                    job_config.get("stdout_log_path"),
+                    job_config.get("stderr_log_path"),
+                )
+                if result.updated:
+                    any_updated = True
+                total_changed += result.changed
+                total_skipped += result.skipped
+                plugin_state.setdefault("last_outcome", {})[job_key] = "ok"
+                transition = _status_transition(previous_outcome, "ok")
+                state.save()
+                notification_queue.enqueue(
+                    job_config,
+                    result=result,
+                    error=None,
+                    transition=transition,
+                )
+                if job_span is not None:
+                    job_span.set_attribute("job.updated", result.updated)
+                    job_span.set_attribute("job.skipped", result.skipped)
+                    job_span.set_attribute("job.changed", result.changed)
+                    job_span.set_attribute("job.retry_count", attempt)
+            except Exception as exc:
+                if job_span is not None:
+                    mark_span_error(job_span, exc)
+                    job_span.set_attribute("job.retry_count", attempt)
+                error_text = _colorize(str(exc), "red")
+                print(
+                    f"{name.ljust(name_width)} "
+                    f"{(plugin_name or '').ljust(plugin_width)} "
+                    f"{'error'.ljust(status_width)} "
+                    f"{'False'.ljust(updated_width)} "
+                    f"{error_text}",
+                    file=sys.stderr,
+                )
+                if job.get("frequency"):
+                    job_key = job_key_for_config(job_config)
+                    plugin_state = state.get_plugin_state(plugin_name)
+                    plugin_state.setdefault("last_status", {})[job_key] = "error"
+                    plugin_state.setdefault("last_run", {})[job_key] = time.time()
+                else:
+                    job_key = job_key_for_config(job_config)
+                    plugin_state = state.get_plugin_state(plugin_name)
+                previous_outcome = plugin_state.get("last_outcome", {}).get(job_key)
+                plugin_state.setdefault("last_outcome", {})[job_key] = "error"
+                transition = _status_transition(previous_outcome, "error")
+                with open(error_log_path, "a", encoding="utf-8") as handle:
+                    handle.write(
+                        f"job={name} plugin={plugin_name} status=error error={exc}\n"
+                    )
+                _print_job_logs(
+                    args.debug_job_logs,
+                    "error",
+                    job_config.get("stdout_log_path"),
+                    job_config.get("stderr_log_path"),
+                )
+                state.save()
+                notification_queue.enqueue(
+                    job_config,
+                    result=None,
+                    error=exc,
+                    transition=transition,
+                )
+                errors += 1
+    return errors, total_changed, total_skipped, any_updated
 
 
 def _normalize_artifacts(value: Any) -> List[str]:
@@ -854,144 +1048,100 @@ def _run_workspace_inner(
     notification_queue = NotificationQueue()
     notification_plugin = AppriseNotificationPlugin(build_notification_sender)
 
+    triggers = workspace.get("trigger", [])
     jobs = workspace.get("jobs", [])
     artifacts = workspace.get("artifacts", [])
-    print(f"Jobs: {len(jobs)}", file=sys.stderr)
-    name_width, plugin_width, status_width, updated_width = _print_job_table_header(jobs)
-    for job in jobs:
-        job_config = dict(job)
-        job_config["temp_root"] = os.path.join(temp_root, ".tmp")
-        job_config["output_dir"] = run_stage_dir
-        job_config["keep_versions"] = None
-        job_config["use_epoch_dirs"] = False
-        job_name = job_config.get("name", job_config.get("plugin", "job"))
-        job_config["stdout_log_path"] = os.path.join(log_root, f"{job_name}.stdout.log")
-        job_config["stderr_log_path"] = os.path.join(log_root, f"{job_name}.stderr.log")
-        name = job_name
-        if not _is_job_enabled(job):
-            message = _colorize("Job disabled", "yellow")
-            plugin_name = job.get("plugin", "")
-            print(
-                f"{name.ljust(name_width)} "
-                f"{plugin_name.ljust(plugin_width)} "
-                f"{'skipped'.ljust(status_width)} "
-                f"{'False'.ljust(updated_width)} "
-                f"{message}"
-            )
-            total_skipped += 1
-            continue
-        plugin_name = job.get("plugin")
-        if not plugin_name:
-            print(_colorize(f"Job missing plugin: {name}", "red"), file=sys.stderr)
-            errors += 1
-            continue
-        with start_span(
-            tracer,
-            "wyrmcache.job",
-            {
-                "workspace.name": workspace_name,
-                "job.name": name,
-                "job.plugin": plugin_name,
-            },
-        ) as job_span:
-            failed_retry = int(job_config.get("failed_retry", 0))
-            attempt = 0
-            try:
-                plugin = registry.get(plugin_name)
-                job_key = job_key_for_config(job_config)
-                plugin_state = state.get_plugin_state(plugin_name)
-                previous_outcome = plugin_state.get("last_outcome", {}).get(job_key)
-                while True:
-                    try:
-                        result = run_job(plugin, job_config, state, run_stage_dir)
-                        break
-                    except Exception:
-                        if attempt >= failed_retry:
-                            raise
-                        attempt += 1
-                        print(
-                            _colorize(
-                                f"Retrying job after failure ({attempt}/{failed_retry})",
-                                "yellow",
-                            ),
-                            file=sys.stderr,
-                        )
-                message = result.message
-                if result.updated:
-                    message = _colorize(message, "green")
-                elif result.skipped:
-                    message = _colorize(message, "yellow")
+    if triggers:
+        print(f"Triggers: {len(triggers)}", file=sys.stderr)
+        trigger_name_width, trigger_plugin_width, trigger_status_width, trigger_updated_width = _print_job_table_header(triggers)
+        trigger_errors, trigger_changed, trigger_skipped, trigger_active = _execute_workspace_jobs(
+            triggers,
+            workspace_name=workspace_name,
+            run_stage_dir=run_stage_dir,
+            temp_root=temp_root,
+            log_root=log_root,
+            error_log_path=error_log_path,
+            state=state,
+            registry=registry,
+            notification_queue=notification_queue,
+            args=args,
+            tracer=tracer,
+            name_width=trigger_name_width,
+            plugin_width=trigger_plugin_width,
+            status_width=trigger_status_width,
+            updated_width=trigger_updated_width,
+        )
+        errors += trigger_errors
+        total_changed += trigger_changed
+        total_skipped += trigger_skipped
+        if errors:
+            print("Trigger errors; skipping workspace jobs.")
+            print(f"Jobs: {len(jobs)}", file=sys.stderr)
+            name_width, plugin_width, status_width, updated_width = _print_job_table_header(jobs)
+            for job in jobs:
+                name = job.get("name", job.get("plugin", "job"))
+                plugin_name = job.get("plugin", "")
+                message = _colorize("Skipped by trigger error", "yellow")
                 print(
                     f"{name.ljust(name_width)} "
                     f"{plugin_name.ljust(plugin_width)} "
-                    f"{'ok'.ljust(status_width)} "
-                    f"{str(result.updated).ljust(updated_width)} "
+                    f"{'skipped'.ljust(status_width)} "
+                    f"{'False'.ljust(updated_width)} "
                     f"{message}"
                 )
-                _print_job_logs(
-                    args.debug_job_logs,
-                    "ok",
-                    job_config.get("stdout_log_path"),
-                    job_config.get("stderr_log_path"),
-                )
-                total_changed += result.changed
-                total_skipped += result.skipped
-                plugin_state.setdefault("last_outcome", {})[job_key] = "ok"
-                transition = _status_transition(previous_outcome, "ok")
-                state.save()
-                notification_queue.enqueue(
-                    job_config,
-                    result=result,
-                    error=None,
-                    transition=transition,
-                )
-                if job_span is not None:
-                    job_span.set_attribute("job.updated", result.updated)
-                    job_span.set_attribute("job.skipped", result.skipped)
-                    job_span.set_attribute("job.changed", result.changed)
-                    job_span.set_attribute("job.retry_count", attempt)
-            except Exception as exc:
-                if job_span is not None:
-                    mark_span_error(job_span, exc)
-                    job_span.set_attribute("job.retry_count", attempt)
-                error_text = _colorize(str(exc), "red")
+                total_skipped += 1
+            jobs = []
+        if errors == 0 and not trigger_active:
+            print("No trigger activity; skipping workspace jobs.")
+            print(f"Jobs: {len(jobs)}", file=sys.stderr)
+            name_width, plugin_width, status_width, updated_width = _print_job_table_header(jobs)
+            for job in jobs:
+                name = job.get("name", job.get("plugin", "job"))
+                plugin_name = job.get("plugin", "")
+                message = _colorize("Skipped by trigger", "yellow")
                 print(
                     f"{name.ljust(name_width)} "
-                    f"{(plugin_name or '').ljust(plugin_width)} "
-                    f"{'error'.ljust(status_width)} "
+                    f"{plugin_name.ljust(plugin_width)} "
+                    f"{'skipped'.ljust(status_width)} "
                     f"{'False'.ljust(updated_width)} "
-                    f"{error_text}",
-                    file=sys.stderr,
+                    f"{message}"
                 )
-                if job.get("frequency"):
-                    job_key = job_key_for_config(job_config)
-                    plugin_state = state.get_plugin_state(plugin_name)
-                    plugin_state.setdefault("last_status", {})[job_key] = "error"
-                    plugin_state.setdefault("last_run", {})[job_key] = time.time()
-                else:
-                    job_key = job_key_for_config(job_config)
-                    plugin_state = state.get_plugin_state(plugin_name)
-                previous_outcome = plugin_state.get("last_outcome", {}).get(job_key)
-                plugin_state.setdefault("last_outcome", {})[job_key] = "error"
-                transition = _status_transition(previous_outcome, "error")
-                with open(error_log_path, "a", encoding="utf-8") as handle:
-                    handle.write(
-                        f"job={name} plugin={plugin_name} status=error error={exc}\n"
-                    )
-                _print_job_logs(
-                    args.debug_job_logs,
-                    "error",
-                    job_config.get("stdout_log_path"),
-                    job_config.get("stderr_log_path"),
-                )
-                state.save()
-                notification_queue.enqueue(
-                    job_config,
-                    result=None,
-                    error=exc,
-                    transition=transition,
-                )
-                errors += 1
+                total_skipped += 1
+            _print_summary(total_changed, total_skipped, errors)
+            try:
+                notification_plugin.send(notification_queue)
+            except Exception as exc:
+                print(_colorize(f"Notification error: {exc}", "red"), file=sys.stderr)
+            if workspace_span is not None:
+                workspace_span.set_attribute("workspace.trigger_active", False)
+                workspace_span.set_attribute("workspace.exit_code", 0)
+                workspace_span.set_attribute("workspace.errors", errors)
+                workspace_span.set_attribute("workspace.downloaded", total_changed)
+                workspace_span.set_attribute("workspace.skipped", total_skipped)
+            shutil.rmtree(run_stage_dir, ignore_errors=True)
+            return 0
+    print(f"Jobs: {len(jobs)}", file=sys.stderr)
+    name_width, plugin_width, status_width, updated_width = _print_job_table_header(jobs)
+    job_errors, job_changed, job_skipped, _ = _execute_workspace_jobs(
+        jobs,
+        workspace_name=workspace_name,
+        run_stage_dir=run_stage_dir,
+        temp_root=temp_root,
+        log_root=log_root,
+        error_log_path=error_log_path,
+        state=state,
+        registry=registry,
+        notification_queue=notification_queue,
+        args=args,
+        tracer=tracer,
+        name_width=name_width,
+        plugin_width=plugin_width,
+        status_width=status_width,
+        updated_width=updated_width,
+    )
+    errors += job_errors
+    total_changed += job_changed
+    total_skipped += job_skipped
 
     _print_summary(total_changed, total_skipped, errors)
 

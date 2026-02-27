@@ -9,6 +9,34 @@ from test.test_base import LoggedTestCase
 
 
 class TestFileCopyPlugin(LoggedTestCase):
+    def test_copy_records_preflight_and_transfer_timings(self):
+        plugin = FileCopyPlugin()
+        with tempfile.TemporaryDirectory() as tmp:
+            source = os.path.join(tmp, "source")
+            output_dir = os.path.join(tmp, "workspace")
+            os.makedirs(source, exist_ok=True)
+            os.makedirs(output_dir, exist_ok=True)
+            src_file = os.path.join(source, "file.txt")
+            with open(src_file, "w", encoding="utf-8") as handle:
+                handle.write("payload")
+
+            listing = plugin.list_resources(
+                {
+                    "plugin": "file_copy",
+                    "name": "copy-docs",
+                    "source_dir": source,
+                    "output_dir": output_dir,
+                },
+                {"versions": {}},
+            )
+            self.assertEqual(len(listing.resources), 1)
+            resource = listing.resources[0]
+            self.assertIn("preflight", resource.meta.get("otel_timings", {}))
+
+            temp_path = os.path.join(tmp, "tmpfile")
+            plugin.fetch(resource, temp_path)
+            self.assertIn("transfer", resource.meta.get("otel_timings", {}))
+
     def test_copy_include_exclude_filters(self):
         plugin = FileCopyPlugin()
         with tempfile.TemporaryDirectory() as tmp:

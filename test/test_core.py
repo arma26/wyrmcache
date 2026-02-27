@@ -8,6 +8,8 @@ from unittest import mock
 from src.core import StateStore, atomic_replace, download_to_temp, prune_versions
 from src.core import resolve_resource_path, run_job
 from src.core import Plugin, RemoteResource, ResourceListing
+from src.core import _log_subprocess_command
+from src.plugins.common import record_timing, run_logged_subprocess
 from test.test_base import LoggedTestCase
 
 
@@ -48,6 +50,53 @@ class TestStateStore(LoggedTestCase):
             atomic_replace(temp_path, dest)
             with open(dest, "r", encoding="utf-8") as handle:
                 self.assertEqual(handle.read(), "data")
+
+    def test_log_subprocess_command_uses_shell_quoting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "stdout.log")
+            _log_subprocess_command(path, ["python", "-c", "print('x y')"], shell=False)
+            with open(path, "r", encoding="utf-8") as handle:
+                content = handle.read()
+            self.assertIn("command: python -c", content)
+            self.assertIn("print('\"'\"'x y'\"'\"')", content)
+
+    def test_run_logged_subprocess_logs_and_returns_timing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stdout_log = os.path.join(tmp, "stdout.log")
+            stderr_log = os.path.join(tmp, "stderr.log")
+            with mock.patch("subprocess.run") as mocked:
+                mocked.return_value = mock.Mock(returncode=0, stdout="ok\n", stderr="")
+                result, timing = run_logged_subprocess(
+                    ["echo", "ok"],
+                    stdout_log_path=stdout_log,
+                    stderr_log_path=stderr_log,
+                    shell=False,
+                    text=True,
+                    phase="probe",
+                )
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(timing["return_code"], 0)
+            self.assertIn("duration_s", timing)
+            with open(stdout_log, "r", encoding="utf-8") as handle:
+                self.assertIn("command: echo ok", handle.read())
+
+    def test_run_logged_subprocess_wraps_timeout(self):
+        with mock.patch("subprocess.run", side_effect=TimeoutError("x")):
+            with self.assertRaises(RuntimeError) as ctx:
+                run_logged_subprocess(
+                    ["echo", "ok"],
+                    shell=False,
+                    text=True,
+                    timeout=1,
+                    timeout_label="probe command",
+                )
+        self.assertIn("probe command timed out after 1 seconds", str(ctx.exception))
+
+    def test_record_timing_stores_under_otel_timings(self):
+        meta = {}
+        record_timing(meta, "fetch", {"return_code": 0, "duration_s": 0.1})
+        self.assertIn("otel_timings", meta)
+        self.assertIn("fetch", meta["otel_timings"])
 
     def test_resolve_resource_path_uses_output_dir(self):
         """Resolves paths relative to output_dir."""

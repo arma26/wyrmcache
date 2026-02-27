@@ -467,6 +467,15 @@ class TestLoadConfigFile(LoggedTestCase):
             with self.assertRaises(ValueError):
                 load_config_file(config_path)
 
+    def test_load_config_rejects_invalid_workspace_trigger(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml="    trigger: maybe\n",
+            )
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
+
     def test_load_config_rejects_frequency_on_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             config_path = _write_config_file(
@@ -1005,6 +1014,98 @@ class TestNotifications(LoggedTestCase):
 
             with self.assertRaises(ValueError):
                 load_config_file(config_path)
+
+
+class TestWorkspaceTriggers(LoggedTestCase):
+    def test_workspace_trigger_short_circuits_jobs_when_inactive(self):
+        class DummyPlugin(Plugin):
+            name = "shell"
+
+            def list_resources(self, job, local_state):
+                return ResourceListing(resources=[])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    trigger:\n"
+                    "      - name: check\n"
+                    "        plugin: shell\n"
+                ),
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: copy\n"
+                    "        plugin: shell\n"
+                ),
+            )
+
+            seen_jobs = []
+
+            def _run_job(plugin, job_config, state, output_dir):
+                _ = (plugin, state, output_dir)
+                seen_jobs.append(job_config.get("name"))
+                return PluginResult(updated=False, message="no update", changed=0, skipped=0)
+
+            def _register(registry):
+                registry.register(DummyPlugin())
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("src.app.register_plugins", side_effect=_register), mock.patch(
+                "src.app.PluginRegistry.get", return_value=DummyPlugin()
+            ), mock.patch("src.app.run_job", side_effect=_run_job), mock.patch(
+                "sys.stdout", stdout
+            ), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(["--config", config_path])
+
+            self.assertEqual(exit_code, 0)
+            self.assertEqual(seen_jobs, ["check"])
+            self.assertIn("No trigger activity; skipping workspace jobs.", stdout.getvalue())
+            self.assertIn("Skipped by trigger", stdout.getvalue())
+
+    def test_workspace_trigger_runs_jobs_when_active(self):
+        class DummyPlugin(Plugin):
+            name = "shell"
+
+            def list_resources(self, job, local_state):
+                return ResourceListing(resources=[])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    trigger:\n"
+                    "      - name: check\n"
+                    "        plugin: shell\n"
+                ),
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: copy\n"
+                    "        plugin: shell\n"
+                ),
+            )
+
+            seen_jobs = []
+
+            def _run_job(plugin, job_config, state, output_dir):
+                _ = (plugin, state, output_dir)
+                seen_jobs.append(job_config.get("name"))
+                if job_config.get("name") == "check":
+                    return PluginResult(updated=True, message="triggered", changed=1, skipped=0)
+                return PluginResult(updated=False, message="done", changed=0, skipped=0)
+
+            def _register(registry):
+                registry.register(DummyPlugin())
+
+            with mock.patch("src.app.register_plugins", side_effect=_register), mock.patch(
+                "src.app.PluginRegistry.get", return_value=DummyPlugin()
+            ), mock.patch("src.app.run_job", side_effect=_run_job), mock.patch(
+                "sys.stdout"
+            ), mock.patch("sys.stderr"):
+                exit_code = app_main(["--config", config_path])
+
+            self.assertEqual(exit_code, 0)
+            self.assertEqual(seen_jobs, ["check", "copy"])
 
     def test_notifications_duplicate_names_error(self):
         """Errors when notification handler names are duplicated."""

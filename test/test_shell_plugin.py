@@ -121,6 +121,38 @@ class TestShellPlugin(LoggedTestCase):
         expected = os.path.abspath("/tmp/workspace/repo")
         self.assertIn(expected, seen_cwds)
 
+    def test_shell_plugin_logs_version_command_streams(self):
+        plugin = ShellPlugin()
+        with tempfile.TemporaryDirectory() as tmp:
+            stdout_log = os.path.join(tmp, "stdout.log")
+            stderr_log = os.path.join(tmp, "stderr.log")
+            job = {
+                "plugin": "shell",
+                "name": "versioned",
+                "command": "echo payload",
+                "version_command": "echo v1",
+                "dest": "output.txt",
+                "stdout_log_path": stdout_log,
+                "stderr_log_path": stderr_log,
+            }
+
+            def _run(cmd, shell, capture_output, **kwargs):
+                _ = shell, capture_output, kwargs
+                if cmd == "echo v1":
+                    return mock.Mock(returncode=0, stdout=b"v1\n", stderr=b"warn\n")
+                return mock.Mock(returncode=0, stdout=b"payload\n", stderr=b"")
+
+            with mock.patch("subprocess.run", side_effect=_run):
+                plugin.list_resources(job, {"versions": {}})
+
+            with open(stdout_log, "r", encoding="utf-8") as handle:
+                stdout_data = handle.read()
+            with open(stderr_log, "r", encoding="utf-8") as handle:
+                stderr_data = handle.read()
+            self.assertIn("command: echo v1", stdout_data)
+            self.assertIn("v1", stdout_data)
+            self.assertIn("warn", stderr_data)
+
 
 if __name__ == "__main__":
     unittest.main()

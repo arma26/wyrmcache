@@ -285,6 +285,40 @@ class TestCurlPlugin(LoggedTestCase):
         self.assertIn("phase=head", head_writeout)
         self.assertIn("phase=get", get_writeout)
 
+    def test_curl_plugin_records_head_and_get_baseline_timings(self):
+        plugin = CurlPlugin()
+        job = {
+            "plugin": "curl",
+            "url": "https://example.com/file",
+            "dest": "file.txt",
+        }
+
+        def _run(cmd, capture_output, text, **kwargs):
+            _ = capture_output, text, kwargs
+            if "-I" in cmd:
+                header_path = cmd[cmd.index("-D") + 1]
+                with open(header_path, "w", encoding="utf-8") as handle:
+                    handle.write("HTTP/1.1 200 OK\nETag: \"etag\"\n")
+                return mock.Mock(returncode=0, stderr="", stdout="")
+            out_path = cmd[cmd.index("-o") + 1]
+            with open(out_path, "w", encoding="utf-8") as handle:
+                handle.write("payload")
+            return mock.Mock(returncode=0, stderr="", stdout="")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            job["output_dir"] = os.path.join(tmp, "downloads")
+            with mock.patch("subprocess.run", side_effect=_run):
+                listing = plugin.list_resources(job, state.get_plugin_state("curl"))
+                self.assertEqual(len(listing.resources), 1)
+                resource = listing.resources[0]
+                self.assertIn("head", resource.meta.get("otel_timings", {}))
+                self.assertIn("return_code", resource.meta["otel_timings"]["head"])
+                plugin.fetch(resource, os.path.join(tmp, "payload.tmp"))
+                self.assertIn("get", resource.meta.get("otel_timings", {}))
+                self.assertIn("return_code", resource.meta["otel_timings"]["get"])
+
     def test_curl_plugin_rejects_invalid_log_timing(self):
         plugin = CurlPlugin()
         job = {
@@ -374,6 +408,50 @@ class TestCurlPlugin(LoggedTestCase):
             self.assertEqual(len(seen_head), 1)
             joined = " ".join(seen_head[0])
             self.assertIn("If-Modified-Since: Wed, 21 Oct 2015 07:28:00 GMT", joined)
+
+    def test_curl_plugin_logs_head_command_streams(self):
+        plugin = CurlPlugin()
+        with tempfile.TemporaryDirectory() as tmp:
+            stdout_log = os.path.join(tmp, "stdout.log")
+            stderr_log = os.path.join(tmp, "stderr.log")
+            job = {
+                "plugin": "curl",
+                "url": "https://example.com/file",
+                "dest": "file.txt",
+                "stdout_log_path": stdout_log,
+                "stderr_log_path": stderr_log,
+                "log_timing": True,
+            }
+
+            def _run(cmd, capture_output, text, **kwargs):
+                _ = capture_output, text, kwargs
+                if "-I" in cmd:
+                    header_path = cmd[cmd.index("-D") + 1]
+                    with open(header_path, "w", encoding="utf-8") as handle:
+                        handle.write("HTTP/1.1 200 OK\nETag: \"etag\"\n")
+                    return mock.Mock(
+                        returncode=0,
+                        stdout="curl timing phase=head total=0.1 http_code=200\n",
+                        stderr="head-warn\n",
+                    )
+                out_path = cmd[cmd.index("-o") + 1]
+                with open(out_path, "w", encoding="utf-8") as handle:
+                    handle.write("payload")
+                return mock.Mock(returncode=0, stdout="", stderr="")
+
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("subprocess.run", side_effect=_run):
+                run_job(plugin, job, state, downloads)
+
+            with open(stdout_log, "r", encoding="utf-8") as handle:
+                stdout_data = handle.read()
+            with open(stderr_log, "r", encoding="utf-8") as handle:
+                stderr_data = handle.read()
+            self.assertIn("command: curl", stdout_data)
+            self.assertIn("phase=head", stdout_data)
+            self.assertIn("head-warn", stderr_data)
 
     def test_curl_plugin_downloads_when_last_modified_changes(self):
         plugin = CurlPlugin()

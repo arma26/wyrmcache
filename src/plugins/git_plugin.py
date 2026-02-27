@@ -1,18 +1,15 @@
 import hashlib
 import os
 import shutil
-import subprocess
-import time
 from typing import Any, Dict, Optional
 
 from ..core import (
     Plugin,
     RemoteResource,
     ResourceListing,
-    _append_log,
-    _log_subprocess_command,
     resolve_job_cwd,
 )
+from .common import record_timing, run_logged_subprocess
 
 
 class GitPlugin(Plugin):
@@ -43,6 +40,7 @@ class GitPlugin(Plugin):
             url,
             job_env,
             job.get("stdout_log_path"),
+            job.get("stderr_log_path"),
             job_cwd,
         )
         remote_version = hashlib.md5(ls_remote).hexdigest()
@@ -77,46 +75,32 @@ class GitPlugin(Plugin):
                 shutil.rmtree(repo_dir)
             os.makedirs(os.path.dirname(repo_dir), exist_ok=True)
             clone_cmd = _build_clone_cmd(url, repo_dir, shallow, depth)
-            _log_subprocess_command(
-                resource.meta.get("stdout_log_path"),
+            result, timing = run_logged_subprocess(
                 clone_cmd,
                 shell=False,
-            )
-            started = time.perf_counter()
-            result = subprocess.run(
-                clone_cmd,
-                capture_output=True,
                 text=True,
-                check=False,
                 env=resource.meta.get("env"),
                 cwd=resource.meta.get("cwd"),
+                stdout_log_path=resource.meta.get("stdout_log_path"),
+                stderr_log_path=resource.meta.get("stderr_log_path"),
+                phase="clone",
+                timeout_label="git clone",
             )
-            elapsed = time.perf_counter() - started
             phase = "clone"
         else:
-            _log_subprocess_command(
-                resource.meta.get("stdout_log_path"),
+            result, timing = run_logged_subprocess(
                 _build_update_cmd(repo_dir, shallow, depth),
                 shell=False,
-            )
-            started = time.perf_counter()
-            result = subprocess.run(
-                _build_update_cmd(repo_dir, shallow, depth),
-                capture_output=True,
                 text=True,
-                check=False,
                 env=resource.meta.get("env"),
                 cwd=resource.meta.get("cwd"),
+                stdout_log_path=resource.meta.get("stdout_log_path"),
+                stderr_log_path=resource.meta.get("stderr_log_path"),
+                phase="update",
+                timeout_label="git fetch",
             )
-            elapsed = time.perf_counter() - started
             phase = "update"
-        timings = resource.meta.setdefault("otel_timings", {})
-        timings[phase] = {
-            "duration_s": elapsed,
-            "return_code": result.returncode,
-        }
-        _append_log(resource.meta.get("stdout_log_path"), result.stdout)
-        _append_log(resource.meta.get("stderr_log_path"), result.stderr)
+        record_timing(resource.meta, phase, timing)
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "git fetch failed")
 
@@ -132,25 +116,24 @@ def _run_ls_remote(
     url: str,
     env: Optional[Dict[str, Any]],
     stdout_log_path: Optional[str],
+    stderr_log_path: Optional[str],
     cwd: Optional[str],
 ) -> tuple[bytes, Dict[str, float | int]]:
-    _log_subprocess_command(stdout_log_path, ["git", "ls-remote", url], shell=False)
-    started = time.perf_counter()
-    result = subprocess.run(
+    result, timing = run_logged_subprocess(
         ["git", "ls-remote", url],
-        capture_output=True,
-        check=False,
+        shell=False,
+        text=False,
         env=env,
         cwd=cwd,
+        stdout_log_path=stdout_log_path,
+        stderr_log_path=stderr_log_path,
+        phase="ls_remote",
+        timeout_label="git ls-remote",
     )
-    elapsed = time.perf_counter() - started
     if result.returncode != 0:
         stderr = result.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(stderr or "git ls-remote failed")
-    return result.stdout, {
-        "duration_s": elapsed,
-        "return_code": result.returncode,
-    }
+    return result.stdout, timing
 
 
 def _is_abs_path(path: str) -> bool:

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from ..core import Plugin, RemoteResource, ResourceListing, _append_log
+from .common import record_timing
 
 
 def _normalize_globs(value: Any, field_name: str) -> list[str]:
@@ -373,6 +374,9 @@ class _BaseFilePlugin(Plugin):
 
             if dry_run:
                 continue
+            preflight_timing = {
+                "duration_ms": preflight_ms,
+            }
             resources.append(
                 RemoteResource(
                     key=key,
@@ -388,14 +392,11 @@ class _BaseFilePlugin(Plugin):
                         "rsync_args": rsync_args,
                         "transfer_mode": transfer_mode,
                         "metadata_policy": metadata_policy,
-                        "otel_timings": {
-                            "preflight": {
-                                "duration_ms": preflight_ms,
-                            }
-                        },
+                        "otel_timings": {},
                     },
                 )
             )
+            record_timing(resources[-1].meta, "preflight", preflight_timing)
 
         planned_deletes: list[str] = []
         if sync_mode == "mirror":
@@ -439,8 +440,7 @@ class _BaseFilePlugin(Plugin):
 
     def fetch(self, resource: RemoteResource, temp_path: str) -> None:
         source_path = resource.meta["source_path"]
-        timings = resource.meta.setdefault("otel_timings", {})
-        timings["transfer"] = _copy_with_strategy(
+        transfer_timing = _copy_with_strategy(
             source_path,
             temp_path,
             resource.meta.get("prefer_rsync", True),
@@ -448,6 +448,7 @@ class _BaseFilePlugin(Plugin):
             resource.meta.get("transfer_mode", "copy"),
             resource.meta.get("metadata_policy", "preserve"),
         )
+        record_timing(resource.meta, "transfer", transfer_timing)
 
     def after_finalize(
         self,
@@ -461,8 +462,8 @@ class _BaseFilePlugin(Plugin):
         source_path = resource.meta["source_path"]
         if not os.path.exists(source_path):
             return
-        timings = resource.meta.setdefault("otel_timings", {})
-        timings["cleanup"] = _atomic_remove(source_path)
+        cleanup_timing = _atomic_remove(source_path)
+        record_timing(resource.meta, "cleanup", cleanup_timing)
 
     def after_job(
         self,

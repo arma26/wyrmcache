@@ -9,11 +9,10 @@ from ..core import (
     Plugin,
     RemoteResource,
     ResourceListing,
-    _append_log,
     _frequency_seconds,
-    _log_subprocess_command,
     resolve_job_cwd,
 )
+from .common import record_timing, run_logged_subprocess
 
 CURL_TIMING_TEMPLATE = (
     "curl timing phase=__PHASE__ "
@@ -62,6 +61,7 @@ class CurlPlugin(Plugin):
             timeout,
             log_timing,
             job.get("stdout_log_path"),
+            job.get("stderr_log_path"),
             job_cwd,
         )
 
@@ -93,27 +93,22 @@ class CurlPlugin(Plugin):
             cmd.extend(["-w", CURL_TIMING_TEMPLATE.replace("__PHASE__", "get")])
         cmd.extend(["-o", temp_path, url])
         timeout = resource.meta.get("timeout", 300)
-        _log_subprocess_command(resource.meta.get("stdout_log_path"), cmd, shell=False)
-        try:
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                check=False,
-                env=resource.meta.get("env"),
-                timeout=timeout,
-                cwd=resource.meta.get("cwd"),
-            )
-        except subprocess.TimeoutExpired as exc:
-            if timeout is None:
-                raise RuntimeError("curl timed out") from exc
-            raise RuntimeError(f"curl timed out after {timeout} seconds") from exc
-        _append_log(resource.meta.get("stdout_log_path"), result.stdout)
-        _append_log(resource.meta.get("stderr_log_path"), result.stderr)
-        get_timing = _extract_timing_metrics(result.stdout)
-        if get_timing:
-            timings = resource.meta.setdefault("otel_timings", {})
-            timings["get"] = get_timing
+        result, baseline_timing = run_logged_subprocess(
+            cmd,
+            shell=False,
+            text=True,
+            env=resource.meta.get("env"),
+            timeout=timeout,
+            cwd=resource.meta.get("cwd"),
+            stdout_log_path=resource.meta.get("stdout_log_path"),
+            stderr_log_path=resource.meta.get("stderr_log_path"),
+            phase="get",
+            timeout_label="curl",
+        )
+        get_timing = _extract_timing_metrics(result.stdout) or {}
+        merged_get_timing = dict(baseline_timing)
+        merged_get_timing.update(get_timing)
+        record_timing(resource.meta, "get", merged_get_timing)
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "curl failed")
 
@@ -155,6 +150,7 @@ def _fetch_remote_version(
     timeout: Optional[float],
     log_timing: bool,
     stdout_log_path: Optional[str],
+    stderr_log_path: Optional[str],
     cwd: Optional[str],
 ) -> tuple[Optional[str], Optional[Dict[str, float | int | str]]]:
     headers_path = _temp_headers_path()
@@ -169,26 +165,23 @@ def _fetch_remote_version(
             cmd.extend(["-H", f"If-None-Match: {if_none_match}"])
         if if_modified_since:
             cmd.extend(["-H", f"If-Modified-Since: {if_modified_since}"])
-        _log_subprocess_command(stdout_log_path, cmd, shell=False)
-        try:
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                check=False,
-                env=env,
-                timeout=timeout,
-                cwd=cwd,
-            )
-        except subprocess.TimeoutExpired as exc:
-            if timeout is None:
-                raise RuntimeError("curl HEAD timed out") from exc
-            raise RuntimeError(
-                f"curl HEAD timed out after {timeout} seconds"
-            ) from exc
+        result, baseline_timing = run_logged_subprocess(
+            cmd,
+            shell=False,
+            text=True,
+            env=env,
+            timeout=timeout,
+            cwd=cwd,
+            stdout_log_path=stdout_log_path,
+            stderr_log_path=stderr_log_path,
+            phase="head",
+            timeout_label="curl HEAD",
+        )
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "curl failed")
-        timing = _extract_timing_metrics(result.stdout)
+        timing = _extract_timing_metrics(result.stdout) or {}
+        merged_timing = dict(baseline_timing)
+        merged_timing.update(timing)
         with open(headers_path, "r", encoding="utf-8") as handle:
             headers = handle.read()
     finally:
@@ -196,9 +189,9 @@ def _fetch_remote_version(
 
     status = _parse_status(headers)
     if status == 304:
-        return local_version, timing
+        return local_version, merged_timing
     if status and 200 <= status < 300:
-        return _version_from_headers(headers), timing
+        return _version_from_headers(headers), merged_timing
     raise RuntimeError(f"unexpected HTTP status: {status}")
 
 

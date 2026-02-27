@@ -406,6 +406,46 @@ class TestGitHubReleasePlugin(LoggedTestCase):
             self.assertEqual(plugin_state["etag"], '"etag"')
             self.assertTrue(result.updated)
 
+    def test_github_plugin_records_download_timing_fields(self):
+        plugin = GitHubReleasePlugin()
+        job = {
+            "plugin": "github_release",
+            "repo": "owner/repo",
+            "asset_regex": "\\.zip$",
+            "dest_dir": "releases/owner-repo",
+        }
+        release_payload = {
+            "id": 10,
+            "assets": [
+                {
+                    "name": "tool.zip",
+                    "updated_at": "2024-01-01T00:00:00Z",
+                    "browser_download_url": "https://example.com/tool.zip",
+                }
+            ],
+        }
+
+        def fake_urlopen(request, timeout=30):
+            url = request.full_url
+            if url.endswith("/releases/latest"):
+                body = json.dumps([release_payload]).encode("utf-8")
+                return FakeResponse(body, headers={"ETag": '"etag"'})
+            return FakeResponse(b"content")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            job["output_dir"] = os.path.join(tmp, "downloads")
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                listing = plugin.list_resources(job, state.get_plugin_state("github_release"))
+                self.assertEqual(len(listing.resources), 1)
+                resource = listing.resources[0]
+                plugin.fetch(resource, os.path.join(tmp, "asset.tmp"))
+                timing = resource.meta.get("otel_timings", {}).get("download", {})
+                self.assertIn("duration_s", timing)
+                self.assertIn("return_code", timing)
+                self.assertIn("bytes", timing)
+
     def test_github_plugin_no_new_assets(self):
         """Skips when versions match existing assets."""
         plugin = GitHubReleasePlugin()

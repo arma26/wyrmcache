@@ -131,6 +131,7 @@ Optional keys:
 
 - `env` (optional)
 - `env_file` (optional): path to a dotenv-style file for workspace env overrides.
+- `trigger` (optional list): one or more trigger jobs evaluated before `jobs`.
 - `allow_multiple_prunes` (default: false)
 - `frequency` (optional): default frequency for jobs in this workspace.
 - `timeout` (optional): default timeout for jobs in this workspace.
@@ -152,6 +153,12 @@ workspaces:
       - artifacts/*.json
       - reports/**/*.csv
     allow_multiple_prunes: false
+    trigger:
+      - name: upstream-check
+        plugin: github_release
+        owner: FreeCAD
+        repo: FreeCAD
+        asset_regex: \\.AppImage$
     job_defaults:
       plugin: curl
       keep_versions: 3
@@ -168,6 +175,12 @@ successful run is promoted.
 `env_file` values are loaded on top of inherited global environment, so keys in
 the workspace env file override global values while all other global keys remain
 available. Precedence is: job `env` > workspace `env` > workspace `env_file` > global `env`.
+
+`trigger` jobs use the same schema and execution model as `jobs`, but they run first
+as a gate. Trigger semantics are OR-based:
+
+- if any trigger job updates, normal `jobs` run
+- if no trigger jobs update, normal `jobs` are skipped for that workspace
 ```
 
 ## Job settings
