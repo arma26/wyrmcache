@@ -560,6 +560,64 @@ def _finalize_workspace_run(
     return 0
 
 
+def _prepare_import_stage_dir(
+    *,
+    temp_root: str,
+    workspace_name: str,
+) -> str:
+    stage_name = f"import-{int(time.time())}"
+    run_stage_dir = os.path.join(temp_root, workspace_name, stage_name)
+    if os.path.exists(run_stage_dir):
+        shutil.rmtree(run_stage_dir, ignore_errors=True)
+    os.makedirs(run_stage_dir, exist_ok=True)
+    return run_stage_dir
+
+
+def _copy_imported_assets(
+    *,
+    source_dir: str,
+    run_stage_dir: str,
+    artifact_matches: Dict[str, Any],
+    asset_patterns: List[Any],
+) -> tuple[int, int]:
+    imported = 0
+    skipped = 0
+    for relpath in _iter_relative_files(source_dir):
+        if not _matches_import_filters(
+            relpath,
+            artifact_matches,
+            asset_patterns,
+        ):
+            skipped += 1
+            continue
+        src_path = os.path.join(source_dir, relpath)
+        dest_path = os.path.join(run_stage_dir, relpath)
+        os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+        shutil.copy2(src_path, dest_path)
+        imported += 1
+    return imported, skipped
+
+
+def _promote_import_if_changed(
+    *,
+    workspace_base: str,
+    run_stage_dir: str,
+    artifacts: List[Any],
+) -> str | None:
+    latest_epoch_dir = _latest_epoch_dir(workspace_base)
+    should_promote = _artifacts_changed(
+        run_stage_dir,
+        latest_epoch_dir,
+        artifacts,
+    )
+    if not should_promote:
+        return None
+    run_epoch = _next_epoch_dir(workspace_base)
+    target_epoch_dir = os.path.join(workspace_base, run_epoch)
+    _promote_workspace(run_stage_dir, target_epoch_dir)
+    return target_epoch_dir
+
+
 def _run_workspace(
     workspace: Dict[str, Any],
     config: Dict[str, Any],
@@ -745,31 +803,21 @@ def _import_workspace_assets(
         return 2
 
     workspace_base = os.path.join(workspace_root, workspace_name)
-    stage_name = f"import-{int(time.time())}"
-    run_stage_dir = os.path.join(temp_root, workspace_name, stage_name)
-    if os.path.exists(run_stage_dir):
-        shutil.rmtree(run_stage_dir, ignore_errors=True)
-    os.makedirs(run_stage_dir, exist_ok=True)
+    run_stage_dir = _prepare_import_stage_dir(
+        temp_root=temp_root,
+        workspace_name=workspace_name,
+    )
 
     artifacts = workspace.get("artifacts", [])
     asset_patterns = _collect_job_asset_patterns(workspace)
     artifact_matches = _collect_artifact_matches(source_dir, artifacts)
-    imported = 0
-    skipped = 0
     try:
-        for relpath in _iter_relative_files(source_dir):
-            if not _matches_import_filters(
-                relpath,
-                artifact_matches,
-                asset_patterns,
-            ):
-                skipped += 1
-                continue
-            src_path = os.path.join(source_dir, relpath)
-            dest_path = os.path.join(run_stage_dir, relpath)
-            os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-            shutil.copy2(src_path, dest_path)
-            imported += 1
+        imported, skipped = _copy_imported_assets(
+            source_dir=source_dir,
+            run_stage_dir=run_stage_dir,
+            artifact_matches=artifact_matches,
+            asset_patterns=asset_patterns,
+        )
 
         print(f"Workspace: {workspace_name}", file=sys.stderr)
         if imported == 0:
@@ -777,21 +825,17 @@ def _import_workspace_assets(
             print(f"Summary: imported=0 skipped={skipped} errors=0")
             return 0
 
-        latest_epoch_dir = _latest_epoch_dir(workspace_base)
-        should_promote = _artifacts_changed(
-            run_stage_dir,
-            latest_epoch_dir,
-            artifacts,
+        promoted = _promote_import_if_changed(
+            workspace_base=workspace_base,
+            run_stage_dir=run_stage_dir,
+            artifacts=artifacts,
         )
-        if not should_promote:
+        if promoted is None:
             print("No artifact changes; skipping promotion.")
             print(f"Summary: imported={imported} skipped={skipped} errors=0")
             return 0
 
-        run_epoch = _next_epoch_dir(workspace_base)
-        target_epoch_dir = os.path.join(workspace_base, run_epoch)
-        _promote_workspace(run_stage_dir, target_epoch_dir)
-        print(f"Imported workspace epoch: {target_epoch_dir}")
+        print(f"Imported workspace epoch: {promoted}")
         print(f"Summary: imported={imported} skipped={skipped} errors=0")
         return 0
     finally:
