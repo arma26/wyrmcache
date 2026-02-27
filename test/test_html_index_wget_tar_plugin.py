@@ -37,6 +37,57 @@ def _find_download(root: str, relative_path: str) -> str:
 
 
 class TestHtmlIndexWgetTarPlugin(LoggedTestCase):
+    def test_html_index_logs_curl_streams_and_records_timing(self):
+        plugin = HtmlIndexWgetTarPlugin()
+        with tempfile.TemporaryDirectory() as tmp:
+            stdout_log = os.path.join(tmp, "stdout.log")
+            stderr_log = os.path.join(tmp, "stderr.log")
+            job = {
+                "plugin": "html_index_wget_tar",
+                "url": "https://download.blender.org/release/",
+                "dir_glob": "Blender*",
+                "resolve_ip": "104.20.41.146",
+                "dest": "bundles/blender.tar",
+                "stdout_log_path": stdout_log,
+                "stderr_log_path": stderr_log,
+            }
+
+            index_html = '<a href="Blender4.2/">Blender4.2/</a> 22-Aug-2024 12:43 -\n'
+
+            def _run(
+                cmd,
+                shell=False,
+                capture_output=True,
+                text=False,
+                check=False,
+                env=None,
+                cwd=None,
+                timeout=None,
+            ):
+                _ = shell, capture_output, text, check, env, cwd, timeout
+                if cmd[:2] == ["curl", "-fsSL"]:
+                    return mock.Mock(returncode=0, stdout=index_html, stderr="index warning\n")
+                out_dir = cmd[cmd.index("-P") + 1]
+                os.makedirs(os.path.join(out_dir, "pkg"), exist_ok=True)
+                with open(os.path.join(out_dir, "pkg", "blender-4.2.tar.xz"), "wb") as handle:
+                    handle.write(b"data")
+                return mock.Mock(returncode=0, stdout="", stderr="")
+
+            with mock.patch("urllib.request.urlopen", side_effect=RuntimeError("skip urllib")), mock.patch(
+                "subprocess.run", side_effect=_run
+            ):
+                listing = plugin.list_resources(job, {"versions": {}})
+            resource = listing.resources[0]
+            timing = resource.meta.get("otel_timings", {}).get("index_fetch", {})
+            self.assertEqual(timing.get("return_code"), 0)
+            self.assertNotIn("phase", timing)
+            with open(stdout_log, "r", encoding="utf-8") as handle:
+                stdout_data = handle.read()
+            with open(stderr_log, "r", encoding="utf-8") as handle:
+                stderr_data = handle.read()
+            self.assertIn("command: curl -fsSL", stdout_data)
+            self.assertIn("index warning", stderr_data)
+
     def test_passes_curl_args_and_wget_args(self):
         plugin = HtmlIndexWgetTarPlugin()
         job = {

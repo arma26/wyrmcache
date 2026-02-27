@@ -1,6 +1,10 @@
 .PHONY: all clean run run-all run-configs run-wget
 .PHONY: test test-all test-scenarios test-notifications test-notifications-live test-configs test-config-fail
 .PHONY: release-clean release-check release-check-clean
+.PHONY: release-tag
+
+RELEASE_BRANCH ?= main
+DRY_RUN ?= 1
 
 all: test-all run-all
 
@@ -60,3 +64,19 @@ release-check:
 release-check-clean:
 	$(MAKE) release-check
 	$(MAKE) release-clean
+
+release-tag:
+	@if [ -z "$(VERSION)" ]; then \
+		echo "VERSION is required (example: make release-tag VERSION=0.2.8)"; \
+		exit 1; \
+	fi
+	@if [ "$(DRY_RUN)" = "1" ]; then \
+		echo "[dry-run] would create/update tag v$(VERSION) at $(RELEASE_BRANCH)"; \
+		echo "[dry-run] jj tag set v$(VERSION) --revision $(RELEASE_BRANCH) --allow-move"; \
+		echo "[dry-run] jj git push --bookmark $(RELEASE_BRANCH) --dry-run"; \
+		echo "[dry-run] git push --dry-run origin refs/tags/v$(VERSION)"; \
+	else \
+		jj tag set v$(VERSION) --revision $(RELEASE_BRANCH) --allow-move; \
+		jj git push --bookmark $(RELEASE_BRANCH); \
+		git push origin refs/tags/v$(VERSION); \
+	fi

@@ -19,6 +19,48 @@ def _find_download(root: str, relative_path: str) -> str:
 
 
 class TestWgetCrawlerPlugin(LoggedTestCase):
+    def test_wget_crawler_logs_spider_streams_and_timing(self):
+        plugin = WgetCrawlerPlugin()
+        with tempfile.TemporaryDirectory() as tmp:
+            stdout_log = os.path.join(tmp, "stdout.log")
+            stderr_log = os.path.join(tmp, "stderr.log")
+            job = {
+                "plugin": "wget_crawler",
+                "url": "https://example.com",
+                "dest": "spider/log.txt",
+                "output_dir": tmp,
+                "stdout_log_path": stdout_log,
+                "stderr_log_path": stderr_log,
+            }
+
+            def _run(
+                cmd,
+                shell=False,
+                capture_output=True,
+                text=False,
+                check=False,
+                env=None,
+                cwd=None,
+                timeout=None,
+            ):
+                _ = shell, capture_output, text, check, env, cwd, timeout
+                self.assertEqual(cmd[0], "wget")
+                return mock.Mock(returncode=0, stdout=b"spider stdout\n", stderr=b"spider stderr\n")
+
+            with mock.patch("subprocess.run", side_effect=_run):
+                listing = plugin.list_resources(job, {"versions": {}})
+            resource = listing.resources[0]
+            timing = resource.meta.get("otel_timings", {}).get("spider", {})
+            self.assertEqual(timing.get("return_code"), 0)
+            self.assertNotIn("phase", timing)
+            with open(stdout_log, "r", encoding="utf-8") as handle:
+                stdout_data = handle.read()
+            with open(stderr_log, "r", encoding="utf-8") as handle:
+                stderr_data = handle.read()
+            self.assertIn("command: wget --no-verbose https://example.com", stdout_data)
+            self.assertIn("spider stdout", stdout_data)
+            self.assertIn("spider stderr", stderr_data)
+
     def test_wget_crawler_downloads_log(self):
         """Downloads a spider log when versions differ."""
         plugin = WgetCrawlerPlugin()

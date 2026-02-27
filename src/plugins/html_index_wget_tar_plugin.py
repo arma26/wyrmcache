@@ -4,7 +4,6 @@ import os
 import re
 import shlex
 import shutil
-import subprocess
 import tarfile
 import tempfile
 import time
@@ -19,10 +18,9 @@ from ..core import (
     Plugin,
     RemoteResource,
     ResourceListing,
-    _append_log,
-    _log_subprocess_command,
     resolve_job_cwd,
 )
+from .common import record_timing, run_logged_subprocess
 
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -77,6 +75,8 @@ class HtmlIndexWgetTarPlugin(Plugin):
         resource_key = f"{job_name}:{index_url}:{dir_glob}:{dest}"
         local_version = versions.get(resource_key)
         remote_version = hashlib.md5(selected_name.encode("utf-8")).hexdigest()
+        otel_timings: Dict[str, Dict[str, float | int]] = {}
+        record_timing({"otel_timings": otel_timings}, "index_fetch", index_timing)
 
         return ResourceListing(
             resources=[
@@ -97,7 +97,7 @@ class HtmlIndexWgetTarPlugin(Plugin):
                         "resolve_ip": resolve_ip,
                         "wget_args": wget_args,
                         "cwd": job_cwd,
-                        "otel_timings": {"index_fetch": index_timing} if index_timing else {},
+                        "otel_timings": otel_timings,
                     },
                 )
             ]
@@ -136,12 +136,11 @@ class HtmlIndexWgetTarPlugin(Plugin):
             tar_started = time.perf_counter()
             _write_tar(temp_path, staging_root, files)
             tar_elapsed = time.perf_counter() - tar_started
-            timings = resource.meta.setdefault("otel_timings", {})
-            timings["wget"] = wget_timing
-            timings["tar"] = {
+            record_timing(resource.meta, "wget", wget_timing)
+            record_timing(resource.meta, "tar", {
                 "duration_s": tar_elapsed,
                 "file_count": len(files),
-            }
+            })
         finally:
             shutil.rmtree(staging_root, ignore_errors=True)
 
@@ -358,29 +357,24 @@ def _fetch_index_with_curl(
     if resolve_host and resolve_ip:
         cmd.extend(["--resolve", f"{resolve_host}:443:{resolve_ip}"])
         cmd.extend(["--resolve", f"{resolve_host}:80:{resolve_ip}"])
-    _log_subprocess_command(stdout_log_path, cmd, shell=False)
-    started = time.perf_counter()
-    result = subprocess.run(
+    result, timing = run_logged_subprocess(
         cmd,
-        capture_output=True,
+        shell=False,
         text=True,
-        check=False,
         env=_subprocess_env(env),
         cwd=cwd,
+        stdout_log_path=stdout_log_path,
+        stderr_log_path=stderr_log_path,
+        phase="index_fetch",
+        timeout_label="curl index fetch",
     )
-    elapsed = time.perf_counter() - started
-    _append_log(stdout_log_path, result.stdout)
-    _append_log(stderr_log_path, result.stderr)
     if result.returncode != 0:
         if "403" in (result.stderr or ""):
             raise RuntimeError(
                 "curl index fetch returned 403; set index_html_file to use a local snapshot"
             )
         raise RuntimeError(result.stderr.strip() or "curl failed to fetch html index")
-    return result.stdout, {
-        "duration_s": elapsed,
-        "return_code": result.returncode,
-    }
+    return result.stdout, timing
 
 
 def _wget_directory(
@@ -422,25 +416,20 @@ def _wget_directory(
         cmd.extend(["--header", f"Host: {resolve_host}"])
         cmd.append("--no-check-certificate")
     cmd.append(target_url)
-    _log_subprocess_command(stdout_log_path, cmd, shell=False)
-    started = time.perf_counter()
-    result = subprocess.run(
+    result, timing = run_logged_subprocess(
         cmd,
-        capture_output=True,
+        shell=False,
         text=True,
-        check=False,
         env=_subprocess_env(env),
         cwd=cwd,
+        stdout_log_path=stdout_log_path,
+        stderr_log_path=stderr_log_path,
+        phase="wget",
+        timeout_label="wget recursive download",
     )
-    elapsed = time.perf_counter() - started
-    _append_log(stdout_log_path, result.stdout)
-    _append_log(stderr_log_path, result.stderr)
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip() or "wget failed")
-    return {
-        "duration_s": elapsed,
-        "return_code": result.returncode,
-    }
+    return timing
 
 
 def _resolve_wget_binary() -> str:

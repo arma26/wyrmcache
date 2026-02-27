@@ -1,16 +1,13 @@
 import hashlib
-import subprocess
-import time
 from typing import Any, Dict, Optional
 
 from ..core import (
     Plugin,
     RemoteResource,
     ResourceListing,
-    _append_log,
-    _log_subprocess_command,
     resolve_job_cwd,
 )
+from .common import record_timing, run_logged_subprocess
 
 
 class ShellPlugin(Plugin):
@@ -43,6 +40,8 @@ class ShellPlugin(Plugin):
             job.get("stderr_log_path"),
             job_cwd,
         )
+        otel_timings: Dict[str, Dict[str, float | int]] = {}
+        record_timing({"otel_timings": otel_timings}, "version_command", version_timing)
 
         resource = RemoteResource(
             key=resource_key,
@@ -53,7 +52,7 @@ class ShellPlugin(Plugin):
                 "command": command,
                 "env": job_env,
                 "cwd": job_cwd,
-                "otel_timings": {"version_command": version_timing} if version_timing else {},
+                "otel_timings": otel_timings,
                 "stdout_log_path": job.get("stdout_log_path"),
                 "stderr_log_path": job.get("stderr_log_path"),
             },
@@ -62,24 +61,18 @@ class ShellPlugin(Plugin):
 
     def fetch(self, resource: RemoteResource, temp_path: str) -> None:
         command = resource.meta["command"]
-        _log_subprocess_command(resource.meta.get("stdout_log_path"), command, shell=True)
-        started = time.perf_counter()
-        result = subprocess.run(
+        result, command_timing = run_logged_subprocess(
             command,
             shell=True,
-            capture_output=True,
-            check=False,
+            text=False,
             env=resource.meta.get("env"),
             cwd=resource.meta.get("cwd"),
+            stdout_log_path=resource.meta.get("stdout_log_path"),
+            stderr_log_path=resource.meta.get("stderr_log_path"),
+            phase="command",
+            timeout_label="shell command",
         )
-        elapsed = time.perf_counter() - started
-        timings = resource.meta.setdefault("otel_timings", {})
-        timings["command"] = {
-            "duration_s": elapsed,
-            "return_code": result.returncode,
-        }
-        _append_log(resource.meta.get("stdout_log_path"), result.stdout)
-        _append_log(resource.meta.get("stderr_log_path"), result.stderr)
+        record_timing(resource.meta, "command", command_timing)
         if result.returncode != 0:
             stderr = result.stderr.decode("utf-8", errors="replace").strip()
             raise RuntimeError(stderr or "shell command failed")
@@ -99,26 +92,21 @@ def _fetch_version(
 ) -> tuple[Optional[str], Optional[Dict[str, float | int]]]:
     if not version_command:
         return None, None
-    _log_subprocess_command(stdout_log_path, version_command, shell=True)
-    started = time.perf_counter()
-    result = subprocess.run(
+    result, timing = run_logged_subprocess(
         version_command,
         shell=True,
-        capture_output=True,
-        check=False,
+        text=False,
         env=env,
         cwd=cwd,
+        stdout_log_path=stdout_log_path,
+        stderr_log_path=stderr_log_path,
+        phase="version_command",
+        timeout_label="shell version command",
     )
-    _append_log(stdout_log_path, result.stdout)
-    _append_log(stderr_log_path, result.stderr)
-    elapsed = time.perf_counter() - started
     if result.returncode != 0:
         stderr = result.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(stderr or "shell version command failed")
-    return hashlib.md5(result.stdout).hexdigest(), {
-        "duration_s": elapsed,
-        "return_code": result.returncode,
-    }
+    return hashlib.md5(result.stdout).hexdigest(), timing
 
 
 def _is_abs_path(path: str) -> bool:
