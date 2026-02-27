@@ -10,15 +10,12 @@ from src.app import main as app_main
 
 def _resolve_dest_path(config: Dict[str, Any], job: Dict[str, Any]) -> str:
     downloads_dir = config.get("downloads_dir", "downloads")
-    name = job.get("name", job.get("plugin", "job"))
     dest = job.get("dest")
     if not dest:
         dest = "shell.txt"
     if os.path.isabs(dest):
         return dest
-    output_dir = job.get("output_dir")
-    root = output_dir or os.path.join(downloads_dir, name)
-    return os.path.join(root, dest)
+    return _find_output(downloads_dir, dest)
 
 
 def main(argv: List[str] | None = None) -> int:
@@ -54,11 +51,11 @@ def main(argv: List[str] | None = None) -> int:
 
     exit_code = app_main(["--config", args.config])
 
-    downloads_dir = os.path.join(
+    workspace_dir = os.path.join(
         config.get("workspace_root", "downloads"),
         workspace.get("name", "workspace"),
-        "downloads",
     )
+    downloads_dir = _latest_workspace_epoch_dir(workspace_dir)
 
     dest_path = _resolve_dest_path(
         {**workspace, "downloads_dir": downloads_dir}, job
@@ -97,6 +94,33 @@ def _remove_empty_parents(path: str, stop_at: str) -> None:
         if current == stop_at:
             break
         current = os.path.dirname(current)
+
+
+def _find_output(root: str, suffix: str) -> str:
+    direct = os.path.join(root, suffix)
+    if os.path.exists(direct):
+        return direct
+    target = os.path.basename(suffix)
+    for dirpath, _, filenames in os.walk(root):
+        if target not in filenames:
+            continue
+        candidate = os.path.join(dirpath, target)
+        if candidate.endswith(suffix):
+            return candidate
+    return direct
+
+
+def _latest_workspace_epoch_dir(workspace_dir: str) -> str:
+    if not os.path.isdir(workspace_dir):
+        return workspace_dir
+    epochs = [
+        name for name in os.listdir(workspace_dir)
+        if name.isdigit() and os.path.isdir(os.path.join(workspace_dir, name))
+    ]
+    if not epochs:
+        return workspace_dir
+    latest = str(max(int(name) for name in epochs))
+    return os.path.join(workspace_dir, latest)
 
 
 if __name__ == "__main__":
