@@ -674,8 +674,10 @@ def _run_workspace_inner(
     )
     errors += trigger_errors
     if trigger_done:
-        shutil.rmtree(run_stage_dir, ignore_errors=True)
-        return 0 if trigger_errors == 0 else 1
+        if trigger_errors == 0:
+            shutil.rmtree(run_stage_dir, ignore_errors=True)
+            return 0
+        jobs = []
     if trigger_errors:
         jobs = []
     print(f"Jobs: {len(jobs)}", file=sys.stderr)

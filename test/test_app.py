@@ -1107,6 +1107,56 @@ class TestWorkspaceTriggers(LoggedTestCase):
             self.assertEqual(exit_code, 0)
             self.assertEqual(seen_jobs, ["check", "copy"])
 
+    def test_workspace_trigger_error_short_circuits_and_fails_workspace(self):
+        class DummyPlugin(Plugin):
+            name = "shell"
+
+            def list_resources(self, job, local_state):
+                return ResourceListing(resources=[])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    trigger:\n"
+                    "      - name: check\n"
+                    "        plugin: shell\n"
+                ),
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: copy\n"
+                    "        plugin: shell\n"
+                ),
+            )
+
+            seen_jobs = []
+
+            def _run_job(plugin, job_config, state, output_dir):
+                _ = (plugin, state, output_dir)
+                seen_jobs.append(job_config.get("name"))
+                if job_config.get("name") == "check":
+                    raise RuntimeError("trigger failed")
+                return PluginResult(updated=False, message="done", changed=0, skipped=0)
+
+            def _register(registry):
+                registry.register(DummyPlugin())
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("src.app.register_plugins", side_effect=_register), mock.patch(
+                "src.app.PluginRegistry.get", return_value=DummyPlugin()
+            ), mock.patch("src.app.run_job", side_effect=_run_job), mock.patch(
+                "sys.stdout", stdout
+            ), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(["--config", config_path])
+
+            self.assertEqual(exit_code, 1)
+            self.assertEqual(seen_jobs, ["check"])
+            self.assertIn("Trigger errors; skipping workspace jobs.", stdout.getvalue())
+            self.assertIn("Summary: downloaded=0", stdout.getvalue())
+            self.assertIn("skipped=1", stdout.getvalue())
+            self.assertIn("errors=1", stdout.getvalue())
+
     def test_notifications_duplicate_names_error(self):
         """Errors when notification handler names are duplicated."""
         with tempfile.TemporaryDirectory() as tmp:
