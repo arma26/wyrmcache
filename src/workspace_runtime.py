@@ -431,6 +431,135 @@ def _acquire_workspace_lock(
     return None
 
 
+def _send_notifications(
+    notification_plugin: AppriseNotificationPlugin,
+    notification_queue: NotificationQueue,
+) -> None:
+    try:
+        notification_plugin.send(notification_queue)
+    except Exception as exc:
+        print(_colorize(f"Notification error: {exc}", "red"), file=sys.stderr)
+
+
+def _handle_trigger_phase(
+    *,
+    triggers: List[Dict[str, Any]],
+    jobs: List[Dict[str, Any]],
+    workspace_name: str,
+    run_stage_dir: str,
+    temp_root: str,
+    log_root: str,
+    error_log_path: str,
+    state: StateStore,
+    registry: PluginRegistry,
+    notification_queue: NotificationQueue,
+    notification_plugin: AppriseNotificationPlugin,
+    args: argparse.Namespace,
+    tracer: Any | None,
+    workspace_span: Any,
+    total_changed: int,
+    total_skipped: int,
+) -> tuple[int, int, int, bool]:
+    if not triggers:
+        return 0, total_changed, total_skipped, False
+
+    print(f"Triggers: {len(triggers)}", file=sys.stderr)
+    name_width, plugin_width, status_width, updated_width = _print_job_table_header(triggers)
+    trigger_errors, trigger_changed, trigger_skipped, trigger_active = _execute_workspace_jobs(
+        triggers,
+        workspace_name=workspace_name,
+        run_stage_dir=run_stage_dir,
+        temp_root=temp_root,
+        log_root=log_root,
+        error_log_path=error_log_path,
+        state=state,
+        registry=registry,
+        notification_queue=notification_queue,
+        args=args,
+        tracer=tracer,
+        name_width=name_width,
+        plugin_width=plugin_width,
+        status_width=status_width,
+        updated_width=updated_width,
+    )
+    total_changed += trigger_changed
+    total_skipped += trigger_skipped
+    if trigger_errors:
+        print("Trigger errors; skipping workspace jobs.")
+        total_skipped += _print_trigger_skipped_jobs(
+            jobs,
+            reason="Skipped by trigger error",
+        )
+        return trigger_errors, total_changed, total_skipped, True
+    if trigger_active:
+        return 0, total_changed, total_skipped, False
+
+    print("No trigger activity; skipping workspace jobs.")
+    total_skipped += _print_trigger_skipped_jobs(
+        jobs,
+        reason="Skipped by trigger",
+    )
+    _print_summary(total_changed, total_skipped, 0)
+    _send_notifications(notification_plugin, notification_queue)
+    if workspace_span is not None:
+        workspace_span.set_attribute("workspace.trigger_active", False)
+        workspace_span.set_attribute("workspace.exit_code", 0)
+        workspace_span.set_attribute("workspace.errors", 0)
+        workspace_span.set_attribute("workspace.downloaded", total_changed)
+        workspace_span.set_attribute("workspace.skipped", total_skipped)
+    return 0, total_changed, total_skipped, True
+
+
+def _finalize_workspace_run(
+    *,
+    errors: int,
+    total_changed: int,
+    run_stage_dir: str,
+    workspace_base: str,
+    artifacts: List[Any],
+    workspace: Dict[str, Any],
+    config: Dict[str, Any],
+    workspace_span: Any,
+) -> int:
+    if errors:
+        if _workspace_keep_failed_builds(workspace, config):
+            failed_dir = _archive_failed_workspace(run_stage_dir, workspace_base)
+            print(f"Preserved failed workspace in: {failed_dir}")
+            if workspace_span is not None:
+                workspace_span.set_attribute("workspace.failed_preserved", True)
+        if workspace_span is not None:
+            workspace_span.set_attribute("workspace.exit_code", 1)
+        return 1
+
+    if total_changed == 0:
+        print("No resources updated; skipping promotion.")
+        if workspace_span is not None:
+            workspace_span.set_attribute("workspace.exit_code", 0)
+        return 0
+
+    latest_epoch_dir = _latest_epoch_dir(workspace_base)
+    should_promote = _artifacts_changed(
+        run_stage_dir,
+        latest_epoch_dir,
+        artifacts,
+    )
+    if not should_promote:
+        print("No artifact changes; skipping promotion.")
+        if workspace_span is not None:
+            workspace_span.set_attribute("workspace.exit_code", 0)
+        return 0
+
+    run_epoch = _next_epoch_dir(workspace_base)
+    target_epoch_dir = os.path.join(workspace_base, run_epoch)
+    shutil.rmtree(os.path.join(run_stage_dir, ".tmp"), ignore_errors=True)
+    _promote_workspace(run_stage_dir, target_epoch_dir)
+    print(f"Promoted workspace epoch: {target_epoch_dir}")
+    if workspace_span is not None:
+        workspace_span.set_attribute("workspace.exit_code", 0)
+        workspace_span.set_attribute("workspace.promoted", True)
+    return 0
+
+
 def _run_workspace(
     workspace: Dict[str, Any],
     config: Dict[str, Any],
@@ -525,55 +654,30 @@ def _run_workspace_inner(
     triggers = workspace.get("trigger", [])
     jobs = workspace.get("jobs", [])
     artifacts = workspace.get("artifacts", [])
-    if triggers:
-        print(f"Triggers: {len(triggers)}", file=sys.stderr)
-        trigger_name_width, trigger_plugin_width, trigger_status_width, trigger_updated_width = _print_job_table_header(triggers)
-        trigger_errors, trigger_changed, trigger_skipped, trigger_active = _execute_workspace_jobs(
-            triggers,
-            workspace_name=workspace_name,
-            run_stage_dir=run_stage_dir,
-            temp_root=temp_root,
-            log_root=log_root,
-            error_log_path=error_log_path,
-            state=state,
-            registry=registry,
-            notification_queue=notification_queue,
-            args=args,
-            tracer=tracer,
-            name_width=trigger_name_width,
-            plugin_width=trigger_plugin_width,
-            status_width=trigger_status_width,
-            updated_width=trigger_updated_width,
-        )
-        errors += trigger_errors
-        total_changed += trigger_changed
-        total_skipped += trigger_skipped
-        if errors:
-            print("Trigger errors; skipping workspace jobs.")
-            total_skipped += _print_trigger_skipped_jobs(
-                jobs,
-                reason="Skipped by trigger error",
-            )
-            jobs = []
-        if errors == 0 and not trigger_active:
-            print("No trigger activity; skipping workspace jobs.")
-            total_skipped += _print_trigger_skipped_jobs(
-                jobs,
-                reason="Skipped by trigger",
-            )
-            _print_summary(total_changed, total_skipped, errors)
-            try:
-                notification_plugin.send(notification_queue)
-            except Exception as exc:
-                print(_colorize(f"Notification error: {exc}", "red"), file=sys.stderr)
-            if workspace_span is not None:
-                workspace_span.set_attribute("workspace.trigger_active", False)
-                workspace_span.set_attribute("workspace.exit_code", 0)
-                workspace_span.set_attribute("workspace.errors", errors)
-                workspace_span.set_attribute("workspace.downloaded", total_changed)
-                workspace_span.set_attribute("workspace.skipped", total_skipped)
-            shutil.rmtree(run_stage_dir, ignore_errors=True)
-            return 0
+    trigger_errors, total_changed, total_skipped, trigger_done = _handle_trigger_phase(
+        triggers=triggers,
+        jobs=jobs,
+        workspace_name=workspace_name,
+        run_stage_dir=run_stage_dir,
+        temp_root=temp_root,
+        log_root=log_root,
+        error_log_path=error_log_path,
+        state=state,
+        registry=registry,
+        notification_queue=notification_queue,
+        notification_plugin=notification_plugin,
+        args=args,
+        tracer=tracer,
+        workspace_span=workspace_span,
+        total_changed=total_changed,
+        total_skipped=total_skipped,
+    )
+    errors += trigger_errors
+    if trigger_done:
+        shutil.rmtree(run_stage_dir, ignore_errors=True)
+        return 0 if trigger_errors == 0 else 1
+    if trigger_errors:
+        jobs = []
     print(f"Jobs: {len(jobs)}", file=sys.stderr)
     name_width, plugin_width, status_width, updated_width = _print_job_table_header(jobs)
     job_errors, job_changed, job_skipped, _ = _execute_workspace_jobs(
@@ -599,49 +703,19 @@ def _run_workspace_inner(
 
     _print_summary(total_changed, total_skipped, errors)
 
-    try:
-        notification_plugin.send(notification_queue)
-    except Exception as exc:
-        print(_colorize(f"Notification error: {exc}", "red"), file=sys.stderr)
+    _send_notifications(notification_plugin, notification_queue)
 
     try:
-        if errors:
-            if _workspace_keep_failed_builds(workspace, config):
-                failed_dir = _archive_failed_workspace(run_stage_dir, workspace_base)
-                print(f"Preserved failed workspace in: {failed_dir}")
-                if workspace_span is not None:
-                    workspace_span.set_attribute("workspace.failed_preserved", True)
-            if workspace_span is not None:
-                workspace_span.set_attribute("workspace.exit_code", 1)
-            return 1
-
-        if total_changed == 0:
-            print("No resources updated; skipping promotion.")
-            if workspace_span is not None:
-                workspace_span.set_attribute("workspace.exit_code", 0)
-            return 0
-
-        latest_epoch_dir = _latest_epoch_dir(workspace_base)
-        should_promote = _artifacts_changed(
-            run_stage_dir,
-            latest_epoch_dir,
-            artifacts,
+        return _finalize_workspace_run(
+            errors=errors,
+            total_changed=total_changed,
+            run_stage_dir=run_stage_dir,
+            workspace_base=workspace_base,
+            artifacts=artifacts,
+            workspace=workspace,
+            config=config,
+            workspace_span=workspace_span,
         )
-        if not should_promote:
-            print("No artifact changes; skipping promotion.")
-            if workspace_span is not None:
-                workspace_span.set_attribute("workspace.exit_code", 0)
-            return 0
-
-        run_epoch = _next_epoch_dir(workspace_base)
-        target_epoch_dir = os.path.join(workspace_base, run_epoch)
-        shutil.rmtree(os.path.join(run_stage_dir, ".tmp"), ignore_errors=True)
-        _promote_workspace(run_stage_dir, target_epoch_dir)
-        print(f"Promoted workspace epoch: {target_epoch_dir}")
-        if workspace_span is not None:
-            workspace_span.set_attribute("workspace.exit_code", 0)
-            workspace_span.set_attribute("workspace.promoted", True)
-        return 0
     finally:
         if workspace_span is not None:
             workspace_span.set_attribute("workspace.errors", errors)
