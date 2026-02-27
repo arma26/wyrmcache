@@ -70,24 +70,20 @@ def _execute_workspace_jobs(
     total_skipped = 0
     any_updated = False
     for job in jobs:
-        job_config = dict(job)
-        job_config["temp_root"] = os.path.join(temp_root, ".tmp")
-        job_config["output_dir"] = run_stage_dir
-        job_config["keep_versions"] = None
-        job_config["use_epoch_dirs"] = False
-        job_name = job_config.get("name", job_config.get("plugin", "job"))
-        job_config["stdout_log_path"] = os.path.join(log_root, f"{job_name}.stdout.log")
-        job_config["stderr_log_path"] = os.path.join(log_root, f"{job_name}.stderr.log")
-        name = job_name
+        job_config, name = _prepare_workspace_job_config(
+            job,
+            run_stage_dir=run_stage_dir,
+            temp_root=temp_root,
+            log_root=log_root,
+        )
         if not _is_job_enabled(job):
-            message = _colorize("Job disabled", "yellow")
-            plugin_name = job.get("plugin", "")
-            print(
-                f"{name.ljust(name_width)} "
-                f"{plugin_name.ljust(plugin_width)} "
-                f"{'skipped'.ljust(status_width)} "
-                f"{'False'.ljust(updated_width)} "
-                f"{message}"
+            _print_disabled_job_row(
+                name=name,
+                plugin_name=job.get("plugin", ""),
+                name_width=name_width,
+                plugin_width=plugin_width,
+                status_width=status_width,
+                updated_width=updated_width,
             )
             total_skipped += 1
             continue
@@ -107,105 +103,240 @@ def _execute_workspace_jobs(
         ) as job_span:
             failed_retry = int(job_config.get("failed_retry", 0))
             attempt = 0
+            plugin_state: Dict[str, Any] | None = None
+            job_key: str | None = None
+            previous_outcome: Any = None
             try:
-                plugin = registry.get(plugin_name)
-                job_key = job_key_for_config(job_config)
-                plugin_state = state.get_plugin_state(plugin_name)
-                previous_outcome = plugin_state.get("last_outcome", {}).get(job_key)
-                while True:
-                    try:
-                        result = run_job(plugin, job_config, state, run_stage_dir)
-                        break
-                    except Exception:
-                        if attempt >= failed_retry:
-                            raise
-                        attempt += 1
-                        print(
-                            _colorize(
-                                f"Retrying job after failure ({attempt}/{failed_retry})",
-                                "yellow",
-                            ),
-                            file=sys.stderr,
-                        )
-                message = result.message
-                if result.updated:
-                    message = _colorize(message, "green")
-                elif result.skipped:
-                    message = _colorize(message, "yellow")
-                print(
-                    f"{name.ljust(name_width)} "
-                    f"{plugin_name.ljust(plugin_width)} "
-                    f"{'ok'.ljust(status_width)} "
-                    f"{str(result.updated).ljust(updated_width)} "
-                    f"{message}"
+                (
+                    result,
+                    attempt,
+                    plugin_state,
+                    job_key,
+                    previous_outcome,
+                ) = _run_job_with_retries(
+                    plugin_name=plugin_name,
+                    registry=registry,
+                    job_config=job_config,
+                    state=state,
+                    run_stage_dir=run_stage_dir,
+                    failed_retry=failed_retry,
                 )
-                _print_job_logs(
-                    args.debug_job_logs,
-                    "ok",
-                    job_config.get("stdout_log_path"),
-                    job_config.get("stderr_log_path"),
-                )
-                if result.updated:
-                    any_updated = True
-                total_changed += result.changed
-                total_skipped += result.skipped
-                plugin_state.setdefault("last_outcome", {})[job_key] = "ok"
-                transition = _status_transition(previous_outcome, "ok")
-                state.save()
-                notification_queue.enqueue(
-                    job_config,
+                changed, skipped, updated = _record_job_success(
                     result=result,
-                    error=None,
-                    transition=transition,
+                    attempt=attempt,
+                    previous_outcome=previous_outcome,
+                    job_key=job_key,
+                    plugin_state=plugin_state,
+                    state=state,
+                    notification_queue=notification_queue,
+                    job_config=job_config,
+                    name=name,
+                    plugin_name=plugin_name,
+                    name_width=name_width,
+                    plugin_width=plugin_width,
+                    status_width=status_width,
+                    updated_width=updated_width,
+                    debug_job_logs=args.debug_job_logs,
+                    job_span=job_span,
                 )
-                if job_span is not None:
-                    job_span.set_attribute("job.updated", result.updated)
-                    job_span.set_attribute("job.skipped", result.skipped)
-                    job_span.set_attribute("job.changed", result.changed)
-                    job_span.set_attribute("job.retry_count", attempt)
+                total_changed += changed
+                total_skipped += skipped
+                any_updated = any_updated or updated
             except Exception as exc:
                 if job_span is not None:
                     mark_span_error(job_span, exc)
                     job_span.set_attribute("job.retry_count", attempt)
-                error_text = _colorize(str(exc), "red")
-                print(
-                    f"{name.ljust(name_width)} "
-                    f"{(plugin_name or '').ljust(plugin_width)} "
-                    f"{'error'.ljust(status_width)} "
-                    f"{'False'.ljust(updated_width)} "
-                    f"{error_text}",
-                    file=sys.stderr,
-                )
-                if job.get("frequency"):
-                    job_key = job_key_for_config(job_config)
-                    plugin_state = state.get_plugin_state(plugin_name)
-                    plugin_state.setdefault("last_status", {})[job_key] = "error"
-                    plugin_state.setdefault("last_run", {})[job_key] = time.time()
-                else:
-                    job_key = job_key_for_config(job_config)
-                    plugin_state = state.get_plugin_state(plugin_name)
-                previous_outcome = plugin_state.get("last_outcome", {}).get(job_key)
-                plugin_state.setdefault("last_outcome", {})[job_key] = "error"
-                transition = _status_transition(previous_outcome, "error")
-                with open(error_log_path, "a", encoding="utf-8") as handle:
-                    handle.write(
-                        f"job={name} plugin={plugin_name} status=error error={exc}\n"
-                    )
-                _print_job_logs(
-                    args.debug_job_logs,
-                    "error",
-                    job_config.get("stdout_log_path"),
-                    job_config.get("stderr_log_path"),
-                )
-                state.save()
-                notification_queue.enqueue(
-                    job_config,
-                    result=None,
-                    error=exc,
-                    transition=transition,
+                _record_job_failure(
+                    exc=exc,
+                    job=job,
+                    job_config=job_config,
+                    plugin_name=plugin_name,
+                    state=state,
+                    notification_queue=notification_queue,
+                    error_log_path=error_log_path,
+                    name=name,
+                    name_width=name_width,
+                    plugin_width=plugin_width,
+                    status_width=status_width,
+                    updated_width=updated_width,
+                    debug_job_logs=args.debug_job_logs,
                 )
                 errors += 1
     return errors, total_changed, total_skipped, any_updated
+
+
+def _prepare_workspace_job_config(
+    job: Dict[str, Any],
+    *,
+    run_stage_dir: str,
+    temp_root: str,
+    log_root: str,
+) -> tuple[Dict[str, Any], str]:
+    job_config = dict(job)
+    job_config["temp_root"] = os.path.join(temp_root, ".tmp")
+    job_config["output_dir"] = run_stage_dir
+    job_config["keep_versions"] = None
+    job_config["use_epoch_dirs"] = False
+    job_name = job_config.get("name", job_config.get("plugin", "job"))
+    job_config["stdout_log_path"] = os.path.join(log_root, f"{job_name}.stdout.log")
+    job_config["stderr_log_path"] = os.path.join(log_root, f"{job_name}.stderr.log")
+    return job_config, job_name
+
+
+def _print_disabled_job_row(
+    *,
+    name: str,
+    plugin_name: str,
+    name_width: int,
+    plugin_width: int,
+    status_width: int,
+    updated_width: int,
+) -> None:
+    message = _colorize("Job disabled", "yellow")
+    print(
+        f"{name.ljust(name_width)} "
+        f"{plugin_name.ljust(plugin_width)} "
+        f"{'skipped'.ljust(status_width)} "
+        f"{'False'.ljust(updated_width)} "
+        f"{message}"
+    )
+
+
+def _run_job_with_retries(
+    *,
+    plugin_name: str,
+    registry: PluginRegistry,
+    job_config: Dict[str, Any],
+    state: StateStore,
+    run_stage_dir: str,
+    failed_retry: int,
+) -> tuple[Any, int, Dict[str, Any], str, Any]:
+    plugin = registry.get(plugin_name)
+    job_key = job_key_for_config(job_config)
+    plugin_state = state.get_plugin_state(plugin_name)
+    previous_outcome = plugin_state.get("last_outcome", {}).get(job_key)
+    attempt = 0
+    while True:
+        try:
+            result = run_job(plugin, job_config, state, run_stage_dir)
+            return result, attempt, plugin_state, job_key, previous_outcome
+        except Exception:
+            if attempt >= failed_retry:
+                raise
+            attempt += 1
+            print(
+                _colorize(
+                    f"Retrying job after failure ({attempt}/{failed_retry})",
+                    "yellow",
+                ),
+                file=sys.stderr,
+            )
+
+
+def _record_job_success(
+    *,
+    result: Any,
+    attempt: int,
+    previous_outcome: Any,
+    job_key: str,
+    plugin_state: Dict[str, Any],
+    state: StateStore,
+    notification_queue: NotificationQueue,
+    job_config: Dict[str, Any],
+    name: str,
+    plugin_name: str,
+    name_width: int,
+    plugin_width: int,
+    status_width: int,
+    updated_width: int,
+    debug_job_logs: str,
+    job_span: Any,
+) -> tuple[int, int, bool]:
+    message = result.message
+    if result.updated:
+        message = _colorize(message, "green")
+    elif result.skipped:
+        message = _colorize(message, "yellow")
+    print(
+        f"{name.ljust(name_width)} "
+        f"{plugin_name.ljust(plugin_width)} "
+        f"{'ok'.ljust(status_width)} "
+        f"{str(result.updated).ljust(updated_width)} "
+        f"{message}"
+    )
+    _print_job_logs(
+        debug_job_logs,
+        "ok",
+        job_config.get("stdout_log_path"),
+        job_config.get("stderr_log_path"),
+    )
+    plugin_state.setdefault("last_outcome", {})[job_key] = "ok"
+    transition = _status_transition(previous_outcome, "ok")
+    state.save()
+    notification_queue.enqueue(
+        job_config,
+        result=result,
+        error=None,
+        transition=transition,
+    )
+    if job_span is not None:
+        job_span.set_attribute("job.updated", result.updated)
+        job_span.set_attribute("job.skipped", result.skipped)
+        job_span.set_attribute("job.changed", result.changed)
+        job_span.set_attribute("job.retry_count", attempt)
+    return result.changed, result.skipped, bool(result.updated)
+
+
+def _record_job_failure(
+    *,
+    exc: Exception,
+    job: Dict[str, Any],
+    job_config: Dict[str, Any],
+    plugin_name: str,
+    state: StateStore,
+    notification_queue: NotificationQueue,
+    error_log_path: str,
+    name: str,
+    name_width: int,
+    plugin_width: int,
+    status_width: int,
+    updated_width: int,
+    debug_job_logs: str,
+) -> None:
+    error_text = _colorize(str(exc), "red")
+    print(
+        f"{name.ljust(name_width)} "
+        f"{(plugin_name or '').ljust(plugin_width)} "
+        f"{'error'.ljust(status_width)} "
+        f"{'False'.ljust(updated_width)} "
+        f"{error_text}",
+        file=sys.stderr,
+    )
+    job_key = job_key_for_config(job_config)
+    plugin_state = state.get_plugin_state(plugin_name)
+    if job.get("frequency"):
+        plugin_state.setdefault("last_status", {})[job_key] = "error"
+        plugin_state.setdefault("last_run", {})[job_key] = time.time()
+    previous_outcome = plugin_state.get("last_outcome", {}).get(job_key)
+    plugin_state.setdefault("last_outcome", {})[job_key] = "error"
+    transition = _status_transition(previous_outcome, "error")
+    with open(error_log_path, "a", encoding="utf-8") as handle:
+        handle.write(
+            f"job={name} plugin={plugin_name} status=error error={exc}\n"
+        )
+    _print_job_logs(
+        debug_job_logs,
+        "error",
+        job_config.get("stdout_log_path"),
+        job_config.get("stderr_log_path"),
+    )
+    state.save()
+    notification_queue.enqueue(
+        job_config,
+        result=None,
+        error=exc,
+        transition=transition,
+    )
 
 
 def _run_workspace(

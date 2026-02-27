@@ -51,7 +51,6 @@
 
 ## Testing Guidelines
 
-- No testing framework or coverage requirements are defined yet.
 - Keep tests in `test/` and prefer `test_*.py` modules for unit and scenario tests.
 - Keep config-driven integration checks in `test/*_test.py` wrappers and `test/configs/*.yaml`.
 - Update this section with the exact test command and any fixtures setup steps.
@@ -59,7 +58,6 @@
 
 ## Commit & Pull Request Guidelines
 
-- There is no Git history yet, so no established commit message convention.
 - Use short, imperative commit subjects (e.g., "Add downloader CLI") and keep commits focused on a single change.
 - For pull requests, include: a short description, testing notes (or "not run"), and links to any related issues.
 - For release-readiness changes, include results of `make test-all` and `make release-check-clean`.
