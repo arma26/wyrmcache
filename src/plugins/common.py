@@ -3,6 +3,7 @@ import time
 from typing import Any, Dict, Optional, Tuple
 
 from ..core import _append_log, _log_subprocess_command
+from ..subprocess_wrapper import run_subprocess
 
 
 def run_logged_subprocess(
@@ -21,7 +22,7 @@ def run_logged_subprocess(
     _log_subprocess_command(stdout_log_path, command, shell=shell)
     started = time.perf_counter()
     try:
-        result = subprocess.run(
+        result = run_subprocess(
             command,
             shell=shell,
             capture_output=True,

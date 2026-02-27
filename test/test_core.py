@@ -5,15 +5,24 @@ import unittest
 from contextlib import nullcontext
 from unittest import mock
 
-from src.core import StateStore, atomic_replace, download_to_temp, prune_versions
+from src.core import PluginRegistry, StateStore, atomic_replace, download_to_temp, prune_versions
 from src.core import resolve_resource_path, run_job
 from src.core import Plugin, RemoteResource, ResourceListing
 from src.core import _log_subprocess_command
+from src.plugins import register_plugins
 from src.plugins.common import record_timing, run_logged_subprocess
 from test.test_base import LoggedTestCase
 
 
 class TestStateStore(LoggedTestCase):
+    def test_plugin_registry_excludes_core_file_actions(self):
+        registry = PluginRegistry()
+        register_plugins(registry)
+        with self.assertRaises(KeyError):
+            registry.get("copy")
+        with self.assertRaises(KeyError):
+            registry.get("move")
+
     def _build_version_tree(self, parent: str, epochs: list[int]) -> None:
         for epoch in epochs:
             version_dir = os.path.join(parent, str(epoch))
@@ -91,6 +100,31 @@ class TestStateStore(LoggedTestCase):
                     timeout_label="probe command",
                 )
         self.assertIn("probe command timed out after 1 seconds", str(ctx.exception))
+
+    def test_run_logged_subprocess_merges_env_with_process_env(self):
+        captured = {}
+
+        def _run(cmd, shell=False, capture_output=True, text=True, check=False, env=None, **kwargs):
+            _ = cmd, shell, capture_output, text, check, kwargs
+            captured["env"] = env
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch.dict(
+            os.environ,
+            {"SSH_AUTH_SOCK": "/tmp/agent.sock", "BASE_ONLY": "1"},
+            clear=False,
+        ):
+            with mock.patch("subprocess.run", side_effect=_run):
+                run_logged_subprocess(
+                    ["echo", "ok"],
+                    shell=False,
+                    text=True,
+                    env={"JOB_ONLY": "2", "BASE_ONLY": "override"},
+                )
+
+        self.assertEqual(captured["env"]["SSH_AUTH_SOCK"], "/tmp/agent.sock")
+        self.assertEqual(captured["env"]["JOB_ONLY"], "2")
+        self.assertEqual(captured["env"]["BASE_ONLY"], "override")
 
     def test_record_timing_stores_under_otel_timings(self):
         meta = {}

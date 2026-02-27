@@ -5,7 +5,7 @@ import sysconfig
 from typing import Any
 
 from .config_loader import load_config_file, normalize_config
-from .core import PluginRegistry, run_job
+from .core import PluginRegistry, run_job, run_typed_job
 from .notifications import build_notification_sender
 from .otel import init_otel, run_span_ids, start_span
 from .plugins import register_plugins
@@ -14,6 +14,7 @@ from . import workspace_runtime
 
 def _sync_runtime_bindings() -> None:
     workspace_runtime.run_job = run_job
+    workspace_runtime.run_typed_job = run_typed_job
     workspace_runtime.register_plugins = register_plugins
     workspace_runtime.PluginRegistry = PluginRegistry
     workspace_runtime.build_notification_sender = build_notification_sender

@@ -1,6 +1,7 @@
 import sys
 from typing import Any, Dict, List, Tuple
 
+from .job_types import job_name_for_config, job_type_for_config
 from .workspace_helpers import _colorize
 
 
@@ -17,11 +18,11 @@ def _print_summary(total_changed: int, total_skipped: int, errors: int) -> None:
 def _print_job_table_header(jobs: List[Dict[str, Any]]) -> Tuple[int, int, int, int]:
     name_width = max(
         len("job"),
-        max((len(job.get("name", job.get("plugin", "job"))) for job in jobs), default=3),
+        max((len(job_name_for_config(job)) for job in jobs), default=3),
     ) + 1
     plugin_width = max(
         len("plugin"),
-        max((len(job.get("plugin", "")) for job in jobs), default=6),
+        max((len(job_type_for_config(job) or "") for job in jobs), default=6),
     ) + 1
     status_width = max(len("status"), len("error"), len("skipped")) + 1
     updated_width = max(len("updated"), len("False")) + 1
@@ -42,8 +43,8 @@ def _print_disabled_workspace_jobs(workspace: Dict[str, Any]) -> int:
     name_width, plugin_width, status_width, updated_width = _print_job_table_header(jobs)
     skipped = 0
     for job in jobs:
-        name = job.get("name", job.get("plugin", "job"))
-        plugin_name = job.get("plugin", "")
+        name = job_name_for_config(job)
+        plugin_name = job_type_for_config(job) or ""
         message = _colorize("Job disabled", "yellow")
         print(
             f"{name.ljust(name_width)} "

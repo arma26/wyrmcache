@@ -396,13 +396,98 @@ class TestLoadConfigFile(LoggedTestCase):
                 jobs_yaml=(
                     "    jobs:\n"
                     "      - name: file-copy\n"
-                    "        plugin: file_copy\n"
+                    "        type: copy\n"
                     "        source_dir: ./source\n"
                     "        dry_run: maybe\n"
                 ),
             )
             with self.assertRaises(ValueError):
                 load_config_file(config_path)
+
+    def test_load_config_accepts_type_based_external_and_core_jobs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: repo-worktree\n"
+                    "        type: git_shallow_clone\n"
+                    "        url: https://example.com/repo.git\n"
+                    "        ref: main\n"
+                    "        dest: repo-worktree\n"
+                    "      - name: copy-docs\n"
+                    "        type: copy\n"
+                    "        source_dir: repo-worktree\n"
+                    "        dest_dir: ./dropbox\n"
+                ),
+            )
+            data = load_config_file(config_path)
+
+        jobs = data["workspaces"][0]["jobs"]
+        self.assertEqual(jobs[0]["type"], "git_shallow_clone")
+        self.assertEqual(jobs[1]["type"], "copy")
+
+    def test_load_config_accepts_keyed_job_syntax(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    trigger:\n"
+                    "      - git_shallow_clone:\n"
+                    "          name: repo-worktree\n"
+                    "          url: https://example.com/repo.git\n"
+                    "          ref: main\n"
+                    "          dest: repo-worktree\n"
+                ),
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - copy:\n"
+                    "          name: copy-docs\n"
+                    "          source_dir: repo-worktree\n"
+                    "          dest_dir: ./dropbox\n"
+                ),
+            )
+            data = load_config_file(config_path)
+
+        trigger = data["workspaces"][0]["trigger"][0]
+        job = data["workspaces"][0]["jobs"][0]
+        self.assertEqual(trigger["type"], "git_shallow_clone")
+        self.assertEqual(trigger["name"], "repo-worktree")
+        self.assertEqual(job["type"], "copy")
+        self.assertEqual(job["name"], "copy-docs")
+
+    def test_load_config_rejects_file_copy_plugin_usage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: file-copy\n"
+                    "        plugin: file_copy\n"
+                    "        source_dir: ./source\n"
+                ),
+            )
+            with self.assertRaises(ValueError) as ctx:
+                load_config_file(config_path)
+
+        self.assertIn("file_copy", str(ctx.exception))
+
+    def test_load_config_rejects_versioning_fields_on_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: copy-docs\n"
+                    "        type: copy\n"
+                    "        source_dir: ./source\n"
+                    "        keep_versions: 2\n"
+                ),
+            )
+            with self.assertRaises(ValueError) as ctx:
+                load_config_file(config_path)
+
+        self.assertIn("keep_versions", str(ctx.exception))
 
     def test_load_config_rejects_invalid_job_cwd(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -475,6 +560,22 @@ class TestLoadConfigFile(LoggedTestCase):
             )
             with self.assertRaises(ValueError):
                 load_config_file(config_path)
+
+    def test_load_config_rejects_core_action_trigger(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    trigger:\n"
+                    "      - name: local-copy\n"
+                    "        type: copy\n"
+                    "        source_dir: ./source\n"
+                ),
+            )
+            with self.assertRaises(ValueError) as ctx:
+                load_config_file(config_path)
+
+        self.assertIn("trigger", str(ctx.exception))
 
     def test_load_config_rejects_frequency_on_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -676,7 +777,7 @@ class TestConfigFile(LoggedTestCase):
             stdout = io.StringIO()
             stderr = io.StringIO()
             with mock.patch(
-                "src.app.run_job",
+                "src.app.run_typed_job",
                 side_effect=[
                     RuntimeError("first failure"),
                     PluginResult(updated=True, message="done", changed=1, skipped=0),
@@ -915,7 +1016,7 @@ class TestNotifications(LoggedTestCase):
             ), mock.patch(
                 "src.app.PluginRegistry.get", return_value=DummyPlugin()
             ), mock.patch(
-                "src.app.run_job",
+                "src.app.run_typed_job",
                 return_value=PluginResult(updated=True, message="done", changed=1, skipped=0),
             ), mock.patch(
                 "src.app.build_notification_sender"
@@ -973,7 +1074,7 @@ class TestNotifications(LoggedTestCase):
             ), mock.patch(
                 "src.app.PluginRegistry.get", return_value=DummyPlugin()
             ), mock.patch(
-                "src.app.run_job",
+                "src.app.run_typed_job",
                 side_effect=[
                     RuntimeError("boom"),
                     PluginResult(updated=True, message="done", changed=1, skipped=0),
@@ -1041,8 +1142,8 @@ class TestWorkspaceTriggers(LoggedTestCase):
 
             seen_jobs = []
 
-            def _run_job(plugin, job_config, state, output_dir):
-                _ = (plugin, state, output_dir)
+            def _run_job(registry, job_config, state, output_dir):
+                _ = (registry, state, output_dir)
                 seen_jobs.append(job_config.get("name"))
                 return PluginResult(updated=False, message="no update", changed=0, skipped=0)
 
@@ -1053,7 +1154,7 @@ class TestWorkspaceTriggers(LoggedTestCase):
             stderr = io.StringIO()
             with mock.patch("src.app.register_plugins", side_effect=_register), mock.patch(
                 "src.app.PluginRegistry.get", return_value=DummyPlugin()
-            ), mock.patch("src.app.run_job", side_effect=_run_job), mock.patch(
+            ), mock.patch("src.app.run_typed_job", side_effect=_run_job), mock.patch(
                 "sys.stdout", stdout
             ), mock.patch("sys.stderr", stderr):
                 exit_code = app_main(["--config", config_path])
@@ -1087,8 +1188,8 @@ class TestWorkspaceTriggers(LoggedTestCase):
 
             seen_jobs = []
 
-            def _run_job(plugin, job_config, state, output_dir):
-                _ = (plugin, state, output_dir)
+            def _run_job(registry, job_config, state, output_dir):
+                _ = (registry, state, output_dir)
                 seen_jobs.append(job_config.get("name"))
                 if job_config.get("name") == "check":
                     return PluginResult(updated=True, message="triggered", changed=1, skipped=0)
@@ -1099,7 +1200,7 @@ class TestWorkspaceTriggers(LoggedTestCase):
 
             with mock.patch("src.app.register_plugins", side_effect=_register), mock.patch(
                 "src.app.PluginRegistry.get", return_value=DummyPlugin()
-            ), mock.patch("src.app.run_job", side_effect=_run_job), mock.patch(
+            ), mock.patch("src.app.run_typed_job", side_effect=_run_job), mock.patch(
                 "sys.stdout"
             ), mock.patch("sys.stderr"):
                 exit_code = app_main(["--config", config_path])
@@ -1131,8 +1232,8 @@ class TestWorkspaceTriggers(LoggedTestCase):
 
             seen_jobs = []
 
-            def _run_job(plugin, job_config, state, output_dir):
-                _ = (plugin, state, output_dir)
+            def _run_job(registry, job_config, state, output_dir):
+                _ = (registry, state, output_dir)
                 seen_jobs.append(job_config.get("name"))
                 if job_config.get("name") == "check":
                     raise RuntimeError("trigger failed")
@@ -1145,7 +1246,7 @@ class TestWorkspaceTriggers(LoggedTestCase):
             stderr = io.StringIO()
             with mock.patch("src.app.register_plugins", side_effect=_register), mock.patch(
                 "src.app.PluginRegistry.get", return_value=DummyPlugin()
-            ), mock.patch("src.app.run_job", side_effect=_run_job), mock.patch(
+            ), mock.patch("src.app.run_typed_job", side_effect=_run_job), mock.patch(
                 "sys.stdout", stdout
             ), mock.patch("sys.stderr", stderr):
                 exit_code = app_main(["--config", config_path])
@@ -1417,7 +1518,7 @@ class TestWorkspaceArtifacts(LoggedTestCase):
             )
 
             with mock.patch(
-                "src.app.run_job",
+                "src.app.run_typed_job",
                 return_value=PluginResult(
                     updated=False, message="skipped 1 resource(s)", changed=0, skipped=1
                 ),

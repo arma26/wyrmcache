@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from ..core import Plugin, RemoteResource, ResourceListing, _append_log
+from ..subprocess_wrapper import run_subprocess
 from .common import record_timing
 
 
@@ -101,6 +102,43 @@ def _normalize_optional_non_negative_int(value: Any, field_name: str) -> int | N
     return number
 
 
+def _normalize_mode(value: Any, field_name: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError(f"{field_name} must be an octal string like '0644'")
+    text = str(value).strip()
+    if not text:
+        raise ValueError(f"{field_name} must be an octal string like '0644'")
+    if text.startswith("0o"):
+        text = text[2:]
+    if any(ch not in "01234567" for ch in text):
+        raise ValueError(f"{field_name} must be an octal string like '0644'")
+    return int(text, 8)
+
+
+def _prepare_destination_root(
+    dest_root: str,
+    *,
+    create_dest_dir: bool,
+    dir_mode: int | None,
+) -> None:
+    if os.path.isdir(dest_root):
+        return
+    if not create_dest_dir:
+        raise ValueError(f"destination root must exist as a directory: {dest_root}")
+    parent = os.path.dirname(dest_root) or os.path.sep
+    if not os.path.isdir(parent):
+        raise ValueError(f"destination root parent must exist as a directory: {parent}")
+    if not os.access(parent, os.W_OK | os.X_OK):
+        raise PermissionError(
+            f"destination root parent is not writable/executable: {parent}"
+        )
+    os.mkdir(dest_root)
+    if dir_mode is not None:
+        os.chmod(dest_root, dir_mode)
+
+
 def _collect_matching_files(
     source_dir: str,
     include_globs: list[str],
@@ -180,6 +218,25 @@ def _check_destination_access(path: str, protect_destination: bool) -> None:
         raise FileExistsError(f"destination exists and is protected: {abs_path}")
 
 
+def _resolve_destination_root(output_dir: str, dest_prefix: str) -> str:
+    output_dir_abs = os.path.abspath(output_dir)
+    if os.path.isabs(dest_prefix):
+        return os.path.abspath(dest_prefix)
+    dest_root = os.path.abspath(os.path.join(output_dir_abs, dest_prefix))
+    if os.path.commonpath([output_dir_abs, dest_root]) != output_dir_abs:
+        raise ValueError(f"resolved destination escapes output_dir: {dest_prefix}")
+    return dest_root
+
+
+def _validate_destination_root(dest_root: str) -> None:
+    if not os.path.isdir(dest_root):
+        raise ValueError(f"destination root must exist as a directory: {dest_root}")
+    if not os.access(dest_root, os.W_OK | os.X_OK):
+        raise PermissionError(
+            f"destination root is not writable/executable: {dest_root}"
+        )
+
+
 def _copy_with_strategy(
     source_path: str,
     temp_path: str,
@@ -202,23 +259,30 @@ def _copy_with_strategy(
         raise ValueError(f"unknown transfer_mode: {transfer_mode}")
 
     if prefer_rsync and shutil.which("rsync"):
+        rsync_flavor = _detect_rsync_flavor()
         cmd = ["rsync", "-a"]
         if metadata_policy == "minimal":
-            cmd.extend(["--no-times", "--no-perms"])
+            if rsync_flavor != "openrsync":
+                cmd.extend(["--no-times", "--no-perms"])
         cmd.extend(rsync_args)
         cmd.extend(["--", source_path, temp_path])
-        subprocess.run(cmd, check=True, capture_output=True, text=True)
-        return {
-            "duration_s": time.perf_counter() - started,
-            "method": "rsync",
-        }
+        try:
+            run_subprocess(cmd, check=True, capture_output=True, text=True)
+            return {
+                "duration_s": time.perf_counter() - started,
+                "method": "rsync",
+            }
+        except subprocess.CalledProcessError as exc:
+            stderr = (exc.stderr or "").lower()
+            if "unknown option" not in stderr and "illegal option" not in stderr:
+                raise
 
     if shutil.which("cp"):
         cmd = ["cp"]
         if metadata_policy == "preserve":
             cmd.append("-p")
         cmd.extend(["--", source_path, temp_path])
-        subprocess.run(cmd, check=True, capture_output=True, text=True)
+        run_subprocess(cmd, check=True, capture_output=True, text=True)
         return {
             "duration_s": time.perf_counter() - started,
             "method": "cp",
@@ -232,6 +296,24 @@ def _copy_with_strategy(
         "duration_s": time.perf_counter() - started,
         "method": "python",
     }
+
+
+def _detect_rsync_flavor() -> str:
+    try:
+        result = run_subprocess(
+            ["rsync", "--version"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return "unknown"
+    banner = f"{result.stdout}\n{result.stderr}".lower()
+    if "openrsync" in banner:
+        return "openrsync"
+    if "rsync version" in banner:
+        return "gnu"
+    return "unknown"
 
 
 def _atomic_remove(path: str) -> Dict[str, Any]:
@@ -249,13 +331,14 @@ def _atomic_remove(path: str) -> Dict[str, Any]:
 
 
 def _managed_destination_deletes(
-    output_dir: str,
-    dest_prefix: str,
+    dest_root: str,
     include_globs: list[str],
     exclude_globs: list[str],
     source_relpaths: set[str],
 ) -> list[str]:
-    dest_root = os.path.abspath(os.path.join(output_dir, dest_prefix))
+    dest_root = os.path.abspath(dest_root)
+    if dest_root == os.path.sep:
+        raise ValueError("refusing mirror delete on filesystem root")
     if not os.path.isdir(dest_root):
         return []
     deletes: list[str] = []
@@ -274,6 +357,25 @@ def _managed_destination_deletes(
             deletes.append(abs_path)
     deletes.sort()
     return deletes
+
+
+def _resolve_destination_root(output_dir: str, dest_prefix: str) -> str:
+    output_dir_abs = os.path.abspath(output_dir)
+    if os.path.isabs(dest_prefix):
+        return os.path.abspath(dest_prefix)
+    dest_root = os.path.abspath(os.path.join(output_dir_abs, dest_prefix))
+    if os.path.commonpath([output_dir_abs, dest_root]) != output_dir_abs:
+        raise ValueError(f"resolved destination escapes output_dir: {dest_prefix}")
+    return dest_root
+
+
+def _validate_destination_root(dest_root: str) -> None:
+    if not os.path.isdir(dest_root):
+        raise ValueError(f"destination root must exist as a directory: {dest_root}")
+    if not os.access(dest_root, os.W_OK | os.X_OK):
+        raise PermissionError(
+            f"destination root is not writable/executable: {dest_root}"
+        )
 
 
 class _BaseFilePlugin(Plugin):
@@ -309,6 +411,13 @@ class _BaseFilePlugin(Plugin):
             _coerce_bool(job.get("allow_symlinks"), "allow_symlinks", False),
         )
         prefer_rsync = _coerce_bool(job.get("use_rsync"), "use_rsync", True)
+        create_dest_dir = _coerce_bool(
+            job.get("create_dest_dir"),
+            "create_dest_dir",
+            False,
+        )
+        file_mode = _normalize_mode(job.get("file_mode"), "file_mode")
+        dir_mode = _normalize_mode(job.get("dir_mode"), "dir_mode")
         rsync_args = _normalize_rsync_args(job.get("rsync_args"))
         transfer_mode = _normalize_transfer_mode(job.get("transfer_mode"))
         metadata_policy = _normalize_metadata_policy(job.get("metadata_policy"))
@@ -323,13 +432,12 @@ class _BaseFilePlugin(Plugin):
             )
         if transfer_mode == "hardlink" and not self.move_after_finalize:
             raise ValueError(
-                "transfer_mode=hardlink is only supported for file_move"
+                "transfer_mode=hardlink is only supported for move"
             )
         dest_prefix = job.get("dest_dir", ".")
         if not isinstance(dest_prefix, str):
             raise ValueError("dest_dir must be a string when provided")
-        if os.path.isabs(dest_prefix):
-            raise ValueError("dest_dir must be a relative path")
+        dest_prefix = dest_prefix.strip() or "."
         output_dir = job.get("output_dir")
         if not output_dir or not isinstance(output_dir, str):
             raise ValueError("output_dir is required")
@@ -344,6 +452,13 @@ class _BaseFilePlugin(Plugin):
             exclude_globs,
             link_policy,
         )
+        dest_root = _resolve_destination_root(output_dir, dest_prefix)
+        _prepare_destination_root(
+            dest_root,
+            create_dest_dir=create_dest_dir,
+            dir_mode=dir_mode,
+        )
+        _validate_destination_root(dest_root)
         versions = local_state.get("versions", {})
         resources: List[RemoteResource] = []
         planned_create = 0
@@ -354,10 +469,12 @@ class _BaseFilePlugin(Plugin):
         for relpath, source_path in files:
             source_relpaths.add(relpath)
             preflight_started = time.perf_counter()
-            relative_dest = os.path.normpath(os.path.join(dest_prefix, relpath))
-            if relative_dest.startswith(".."):
-                raise ValueError(f"resolved destination escapes output_dir: {relative_dest}")
-            abs_dest = os.path.join(output_dir, relative_dest)
+            if os.path.isabs(dest_prefix):
+                abs_dest = os.path.abspath(os.path.join(dest_root, relpath))
+                relative_dest = abs_dest
+            else:
+                relative_dest = os.path.normpath(os.path.join(dest_prefix, relpath))
+                abs_dest = os.path.join(output_dir, relative_dest)
             _check_readable_file(source_path, link_policy)
             _check_destination_access(abs_dest, protect_destination)
             preflight_ms = (time.perf_counter() - preflight_started) * 1000.0
@@ -392,6 +509,7 @@ class _BaseFilePlugin(Plugin):
                         "rsync_args": rsync_args,
                         "transfer_mode": transfer_mode,
                         "metadata_policy": metadata_policy,
+                        "file_mode": file_mode,
                         "otel_timings": {},
                     },
                 )
@@ -401,8 +519,7 @@ class _BaseFilePlugin(Plugin):
         planned_deletes: list[str] = []
         if sync_mode == "mirror":
             planned_deletes = _managed_destination_deletes(
-                output_dir,
-                dest_prefix,
+                dest_root,
                 include_globs,
                 exclude_globs,
                 source_relpaths,
@@ -485,10 +602,10 @@ class _BaseFilePlugin(Plugin):
 
 
 class FileCopyPlugin(_BaseFilePlugin):
-    plugin_name = "file_copy"
+    plugin_name = "copy"
     move_after_finalize = False
 
 
 class FileMovePlugin(_BaseFilePlugin):
-    plugin_name = "file_move"
+    plugin_name = "move"
     move_after_finalize = True

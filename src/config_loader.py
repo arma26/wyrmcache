@@ -3,11 +3,19 @@ import re
 from collections import ChainMap
 from typing import Any, Dict, List
 
+from .job_types import CORE_ACTION_TYPES, LEGACY_CORE_ACTION_TYPES, job_type_for_config
 from .notifications import normalize_named_notifications
 from .otel import normalize_otel_config
 
 REQUIRED_GLOBAL_KEYS = ("workspace_root", "state_dir", "temp_dir", "workspaces")
 REQUIRED_WORKSPACE_KEYS = ("name",)
+VERSIONED_JOB_FIELDS = {
+    "keep_versions",
+    "protected_versions",
+    "allow_multiple_prunes",
+    "disable_versioning",
+    "use_epoch_dirs",
+}
 
 
 def load_config_file(path: str) -> Dict[str, Any]:
@@ -125,9 +133,7 @@ def _normalize_job_sequence(
     normalized_jobs = []
     previous_job: Dict[str, Any] | None = None
     for job in jobs:
-        if not isinstance(job, dict):
-            raise ValueError(f"Each {field_name} entry must be a mapping")
-        job_copy = dict(job)
+        job_copy = _normalize_job_entry(job, field_name)
         extra: Dict[str, Any] = {}
         if allow_multiple_prunes and "allow_multiple_prunes" not in job_copy:
             extra["allow_multiple_prunes"] = True
@@ -142,6 +148,23 @@ def _normalize_job_sequence(
         normalized_jobs.append(merged)
         previous_job = merged
     return normalized_jobs
+
+
+def _normalize_job_entry(job: Any, field_name: str) -> Dict[str, Any]:
+    if not isinstance(job, dict):
+        raise ValueError(f"Each {field_name} entry must be a mapping")
+    if "type" in job or "plugin" in job:
+        return dict(job)
+    if len(job) != 1:
+        return dict(job)
+    job_type, raw_config = next(iter(job.items()))
+    if not isinstance(raw_config, dict):
+        return dict(job)
+    if not isinstance(job_type, str) or not job_type.strip():
+        raise ValueError(f"Each {field_name} keyed job must have a non-empty string key")
+    job_copy = dict(raw_config)
+    job_copy["type"] = job_type.strip()
+    return job_copy
 
 
 def _normalize_workspace_config(
@@ -217,6 +240,7 @@ def _normalize_workspace_config(
 
     normalized_jobs = normalize_workspace_jobs(normalized.get("jobs", []))
     normalized_triggers = normalize_workspace_jobs(normalized.get("trigger", []))
+    _validate_trigger_job_types(normalized_triggers)
 
     _validate_workspace_versioning(workspace_fields, job_defaults, normalized_jobs)
 
@@ -297,6 +321,9 @@ def _validate_workspace_config(config: Dict[str, Any], index: int) -> None:
 
 
 def _validate_job_config(config: Dict[str, Any]) -> None:
+    job_type = _normalize_job_type(config)
+    if job_type is not None:
+        config["type"] = job_type
     if "enabled" in config and not isinstance(config.get("enabled"), bool):
         raise ValueError("Job enabled must be a boolean when provided")
     if "output" in config and not isinstance(config.get("output"), bool):
@@ -356,6 +383,48 @@ def _validate_job_config(config: Dict[str, Any]) -> None:
             raise ValueError("Job failed_retry must be a non-negative integer") from exc
         if normalized < 0:
             raise ValueError("Job failed_retry must be a non-negative integer")
+    _validate_core_action_job_fields(config)
+
+
+def _normalize_job_type(config: Dict[str, Any]) -> str | None:
+    job_type = config.get("type")
+    plugin_name = config.get("plugin")
+    if job_type is not None and not isinstance(job_type, str):
+        raise ValueError("Job type must be a string when provided")
+    if plugin_name is not None and not isinstance(plugin_name, str):
+        raise ValueError("Job plugin must be a string when provided")
+    normalized_type = job_type_for_config(config)
+    if not normalized_type:
+        return None
+    if plugin_name in CORE_ACTION_TYPES | LEGACY_CORE_ACTION_TYPES:
+        raise ValueError(
+            f"Job plugin '{plugin_name}' is now a core action; use type: {'copy' if plugin_name == 'file_copy' else 'move' if plugin_name == 'file_move' else plugin_name}"
+        )
+    if normalized_type in LEGACY_CORE_ACTION_TYPES:
+        raise ValueError(
+            f"Job type '{normalized_type}' has been renamed; use type: {'copy' if normalized_type == 'file_copy' else 'move'}"
+        )
+    return normalized_type
+
+
+def _validate_core_action_job_fields(config: Dict[str, Any]) -> None:
+    job_type = config.get("type")
+    if job_type not in CORE_ACTION_TYPES:
+        return
+    for field in VERSIONED_JOB_FIELDS:
+        if field in config:
+            raise ValueError(
+                f"Job type '{job_type}' does not support versioning field '{field}'"
+            )
+
+
+def _validate_trigger_job_types(jobs: List[Dict[str, Any]]) -> None:
+    for job in jobs:
+        job_type = job.get("type")
+        if job_type in CORE_ACTION_TYPES:
+            raise ValueError(
+                f"Workspace trigger job type '{job_type}' is not allowed; triggers must use external job types"
+            )
 
 
 def _normalize_artifacts(value: Any) -> List[str]:
@@ -385,7 +454,7 @@ def _apply_plugin_config(
     job: Dict[str, Any],
     plugin_config: Dict[str, Dict[str, Any]],
 ) -> Dict[str, Any]:
-    plugin_name = job.get("plugin")
+    plugin_name = job.get("type", job.get("plugin"))
     if not plugin_name:
         return job
     merged: Dict[str, Any] = {}

@@ -22,7 +22,7 @@ class TestFileCopyPlugin(LoggedTestCase):
 
             listing = plugin.list_resources(
                 {
-                    "plugin": "file_copy",
+                    "type": "copy",
                     "name": "copy-docs",
                     "source_dir": source,
                     "output_dir": output_dir,
@@ -44,6 +44,7 @@ class TestFileCopyPlugin(LoggedTestCase):
             downloads = os.path.join(tmp, "downloads")
             os.makedirs(os.path.join(source, "docs", "private"), exist_ok=True)
             os.makedirs(os.path.join(source, "docs", "sub"), exist_ok=True)
+            os.makedirs(os.path.join(downloads, "copy-docs", "dropbox", "docs"), exist_ok=True)
             with open(os.path.join(source, "docs", "a.md"), "w", encoding="utf-8") as handle:
                 handle.write("a")
             with open(os.path.join(source, "docs", "sub", "c.md"), "w", encoding="utf-8") as handle:
@@ -55,7 +56,7 @@ class TestFileCopyPlugin(LoggedTestCase):
 
             job = {
                 "name": "copy-docs",
-                "plugin": "file_copy",
+                "type": "copy",
                 "source_dir": source,
                 "include": ["docs/**/*.md"],
                 "exclude": ["docs/private/*"],
@@ -97,7 +98,7 @@ class TestFileCopyPlugin(LoggedTestCase):
             state.load()
             job = {
                 "name": "copy-docs",
-                "plugin": "file_copy",
+                "type": "copy",
                 "source_dir": os.path.join(tmp, "missing"),
                 "disable_versioning": True,
             }
@@ -110,6 +111,7 @@ class TestFileCopyPlugin(LoggedTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             output_dir = os.path.join(tmp, "workspace")
             os.makedirs(os.path.join(output_dir, "repo", "docs"), exist_ok=True)
+            os.makedirs(os.path.join(output_dir, "dropbox", "docs"), exist_ok=True)
             with open(
                 os.path.join(output_dir, "repo", "docs", "guide.md"),
                 "w",
@@ -120,7 +122,7 @@ class TestFileCopyPlugin(LoggedTestCase):
             state.load()
             job = {
                 "name": "copy-docs",
-                "plugin": "file_copy",
+                "type": "copy",
                 "source_dir": "repo/docs",
                 "output_dir": output_dir,
                 "disable_versioning": True,
@@ -133,6 +135,51 @@ class TestFileCopyPlugin(LoggedTestCase):
                     os.path.join(output_dir, "dropbox", "docs", "guide.md")
                 )
             )
+
+    def test_copy_allows_absolute_dest_dir(self):
+        plugin = FileCopyPlugin()
+        with tempfile.TemporaryDirectory() as tmp:
+            source = os.path.join(tmp, "source")
+            downloads = os.path.join(tmp, "downloads")
+            dropbox = os.path.join(tmp, "Dropbox")
+            os.makedirs(source, exist_ok=True)
+            os.makedirs(dropbox, exist_ok=True)
+            with open(os.path.join(source, "guide.md"), "w", encoding="utf-8") as handle:
+                handle.write("guide")
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            job = {
+                "name": "copy-docs",
+                "type": "copy",
+                "source_dir": source,
+                "disable_versioning": True,
+                "dest_dir": dropbox,
+            }
+            result = run_job(plugin, job, state, downloads)
+            self.assertTrue(result.updated)
+            self.assertTrue(os.path.exists(os.path.join(dropbox, "guide.md")))
+
+    def test_copy_requires_destination_root_to_exist(self):
+        plugin = FileCopyPlugin()
+        with tempfile.TemporaryDirectory() as tmp:
+            source = os.path.join(tmp, "source")
+            downloads = os.path.join(tmp, "downloads")
+            missing_dest = os.path.join(tmp, "missing-dropbox")
+            os.makedirs(source, exist_ok=True)
+            with open(os.path.join(source, "guide.md"), "w", encoding="utf-8") as handle:
+                handle.write("guide")
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            job = {
+                "name": "copy-docs",
+                "type": "copy",
+                "source_dir": source,
+                "disable_versioning": True,
+                "dest_dir": missing_dest,
+            }
+            with self.assertRaises(RuntimeError) as ctx:
+                run_job(plugin, job, state, downloads)
+            self.assertIn("destination root must exist", str(ctx.exception))
 
     def test_copy_protect_destination_fails_preflight(self):
         plugin = FileCopyPlugin()
@@ -154,7 +201,7 @@ class TestFileCopyPlugin(LoggedTestCase):
             state.load()
             job = {
                 "name": "copy-docs",
-                "plugin": "file_copy",
+                "type": "copy",
                 "source_dir": source,
                 "disable_versioning": True,
                 "protect_destination": True,
@@ -169,6 +216,7 @@ class TestFileCopyPlugin(LoggedTestCase):
             source = os.path.join(tmp, "source")
             downloads = os.path.join(tmp, "downloads")
             os.makedirs(source, exist_ok=True)
+            os.makedirs(os.path.join(downloads, "move-docs"), exist_ok=True)
             os.makedirs(os.path.join(downloads, "copy-docs"), exist_ok=True)
             with open(os.path.join(source, "file.txt"), "w", encoding="utf-8") as handle:
                 handle.write("source")
@@ -187,7 +235,7 @@ class TestFileCopyPlugin(LoggedTestCase):
             state.load()
             job = {
                 "name": "copy-docs",
-                "plugin": "file_copy",
+                "type": "copy",
                 "source_dir": source,
                 "disable_versioning": True,
             }
@@ -202,20 +250,23 @@ class TestFileCopyPlugin(LoggedTestCase):
             source = os.path.join(tmp, "source")
             downloads = os.path.join(tmp, "downloads")
             os.makedirs(source, exist_ok=True)
+            os.makedirs(os.path.join(downloads, "copy-docs"), exist_ok=True)
             with open(os.path.join(source, "file.txt"), "w", encoding="utf-8") as handle:
                 handle.write("payload")
             state = StateStore(os.path.join(tmp, "state.json"))
             state.load()
             job = {
                 "name": "copy-docs",
-                "plugin": "file_copy",
+                "type": "copy",
                 "source_dir": source,
                 "disable_versioning": True,
             }
             seen = []
 
-            def fake_run(cmd, check, capture_output, text):
+            def fake_run(cmd, check, capture_output, text, **kwargs):
                 _ = check, capture_output, text
+                if cmd[:2] == ["rsync", "--version"]:
+                    return mock.Mock(returncode=0, stdout="rsync version 3.2.7\n", stderr="")
                 seen.append(cmd[0])
                 shutil.copy2(cmd[-2], cmd[-1])
                 return mock.Mock(returncode=0, stdout="", stderr="")
@@ -226,10 +277,46 @@ class TestFileCopyPlugin(LoggedTestCase):
                 return None
 
             with mock.patch("src.plugins.file_ops_plugin.shutil.which", side_effect=fake_which):
-                with mock.patch("src.plugins.file_ops_plugin.subprocess.run", side_effect=fake_run):
+                with mock.patch("subprocess.run", side_effect=fake_run):
                     result = run_job(plugin, job, state, downloads)
             self.assertTrue(result.updated)
             self.assertIn("rsync", seen)
+
+    def test_copy_openrsync_falls_back_when_gnu_flags_are_rejected(self):
+        plugin = FileCopyPlugin()
+        with tempfile.TemporaryDirectory() as tmp:
+            source = os.path.join(tmp, "source")
+            downloads = os.path.join(tmp, "downloads")
+            os.makedirs(source, exist_ok=True)
+            os.makedirs(os.path.join(downloads, "copy-docs"), exist_ok=True)
+            with open(os.path.join(source, "file.txt"), "w", encoding="utf-8") as handle:
+                handle.write("payload")
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            job = {
+                "name": "copy-docs",
+                "type": "copy",
+                "source_dir": source,
+                "disable_versioning": True,
+                "metadata_policy": "minimal",
+            }
+
+            def fake_run(cmd, check, capture_output, text, **kwargs):
+                _ = check, capture_output, text, kwargs
+                if cmd[:2] == ["rsync", "--version"]:
+                    return mock.Mock(returncode=0, stdout="openrsync: protocol version 29\n", stderr="")
+                if cmd[0] == "rsync":
+                    shutil.copy2(cmd[-2], cmd[-1])
+                    return mock.Mock(returncode=0, stdout="", stderr="")
+                raise AssertionError(cmd)
+
+            with mock.patch("src.plugins.file_ops_plugin.shutil.which", return_value="/usr/bin/rsync"):
+                with mock.patch("subprocess.run", side_effect=fake_run):
+                    result = run_job(plugin, job, state, downloads)
+            self.assertTrue(result.updated)
+            self.assertTrue(
+                os.path.exists(os.path.join(downloads, "copy-docs", "file.txt"))
+            )
 
     def test_copy_passes_rsync_args(self):
         plugin = FileCopyPlugin()
@@ -237,21 +324,24 @@ class TestFileCopyPlugin(LoggedTestCase):
             source = os.path.join(tmp, "source")
             downloads = os.path.join(tmp, "downloads")
             os.makedirs(source, exist_ok=True)
+            os.makedirs(os.path.join(downloads, "copy-docs"), exist_ok=True)
             with open(os.path.join(source, "file.txt"), "w", encoding="utf-8") as handle:
                 handle.write("payload")
             state = StateStore(os.path.join(tmp, "state.json"))
             state.load()
             job = {
                 "name": "copy-docs",
-                "plugin": "file_copy",
+                "type": "copy",
                 "source_dir": source,
                 "disable_versioning": True,
                 "rsync_args": ["--inplace", "--checksum"],
             }
             seen_cmds = []
 
-            def fake_run(cmd, check, capture_output, text):
+            def fake_run(cmd, check, capture_output, text, **kwargs):
                 _ = check, capture_output, text
+                if cmd[:2] == ["rsync", "--version"]:
+                    return mock.Mock(returncode=0, stdout="rsync version 3.2.7\n", stderr="")
                 seen_cmds.append(cmd)
                 shutil.copy2(cmd[-2], cmd[-1])
                 return mock.Mock(returncode=0, stdout="", stderr="")
@@ -262,10 +352,10 @@ class TestFileCopyPlugin(LoggedTestCase):
                 return None
 
             with mock.patch("src.plugins.file_ops_plugin.shutil.which", side_effect=fake_which):
-                with mock.patch("src.plugins.file_ops_plugin.subprocess.run", side_effect=fake_run):
+                with mock.patch("subprocess.run", side_effect=fake_run):
                     result = run_job(plugin, job, state, downloads)
             self.assertTrue(result.updated)
-            cmd = seen_cmds[0]
+            cmd = seen_cmds[-1]
             self.assertIn("--inplace", cmd)
             self.assertIn("--checksum", cmd)
 
@@ -275,13 +365,14 @@ class TestFileCopyPlugin(LoggedTestCase):
             source = os.path.join(tmp, "source")
             downloads = os.path.join(tmp, "downloads")
             os.makedirs(source, exist_ok=True)
+            os.makedirs(os.path.join(downloads, "move-docs"), exist_ok=True)
             with open(os.path.join(source, "file.txt"), "w", encoding="utf-8") as handle:
                 handle.write("payload")
             state = StateStore(os.path.join(tmp, "state.json"))
             state.load()
             job = {
                 "name": "copy-docs",
-                "plugin": "file_copy",
+                "type": "copy",
                 "source_dir": source,
                 "disable_versioning": True,
                 "rsync_args": {"bad": "type"},
@@ -296,20 +387,21 @@ class TestFileCopyPlugin(LoggedTestCase):
             source = os.path.join(tmp, "source")
             downloads = os.path.join(tmp, "downloads")
             os.makedirs(source, exist_ok=True)
+            os.makedirs(os.path.join(downloads, "copy-docs"), exist_ok=True)
             with open(os.path.join(source, "file.txt"), "w", encoding="utf-8") as handle:
                 handle.write("payload")
             state = StateStore(os.path.join(tmp, "state.json"))
             state.load()
             job = {
                 "name": "copy-docs",
-                "plugin": "file_copy",
+                "type": "copy",
                 "source_dir": source,
                 "disable_versioning": True,
                 "transfer_mode": "hardlink",
             }
             with self.assertRaises(RuntimeError) as ctx:
                 run_job(plugin, job, state, downloads)
-            self.assertIn("only supported for file_move", str(ctx.exception))
+            self.assertIn("only supported for move", str(ctx.exception))
 
     def test_copy_dry_run_does_not_write(self):
         plugin = FileCopyPlugin()
@@ -317,13 +409,14 @@ class TestFileCopyPlugin(LoggedTestCase):
             source = os.path.join(tmp, "source")
             downloads = os.path.join(tmp, "downloads")
             os.makedirs(source, exist_ok=True)
+            os.makedirs(os.path.join(downloads, "copy-docs"), exist_ok=True)
             with open(os.path.join(source, "file.txt"), "w", encoding="utf-8") as handle:
                 handle.write("payload")
             state = StateStore(os.path.join(tmp, "state.json"))
             state.load()
             job = {
                 "name": "copy-docs",
-                "plugin": "file_copy",
+                "type": "copy",
                 "source_dir": source,
                 "disable_versioning": True,
                 "dry_run": True,
@@ -341,6 +434,7 @@ class TestFileCopyPlugin(LoggedTestCase):
             downloads = os.path.join(tmp, "downloads")
             os.makedirs(source, exist_ok=True)
             os.makedirs(os.path.join(downloads, "copy-docs"), exist_ok=True)
+            os.makedirs(os.path.join(downloads, "copy-docs"), exist_ok=True)
             with open(os.path.join(source, "keep.txt"), "w", encoding="utf-8") as handle:
                 handle.write("keep")
             with open(os.path.join(downloads, "copy-docs", "stale.txt"), "w", encoding="utf-8") as handle:
@@ -349,7 +443,7 @@ class TestFileCopyPlugin(LoggedTestCase):
             state.load()
             job = {
                 "name": "copy-docs",
-                "plugin": "file_copy",
+                "type": "copy",
                 "source_dir": source,
                 "sync_mode": "mirror",
                 "disable_versioning": True,
@@ -365,6 +459,7 @@ class TestFileCopyPlugin(LoggedTestCase):
             downloads = os.path.join(tmp, "downloads")
             os.makedirs(source, exist_ok=True)
             os.makedirs(os.path.join(downloads, "copy-docs"), exist_ok=True)
+            os.makedirs(os.path.join(downloads, "copy-docs"), exist_ok=True)
             with open(os.path.join(source, "keep.txt"), "w", encoding="utf-8") as handle:
                 handle.write("keep")
             for name in ("a.txt", "b.txt"):
@@ -374,7 +469,7 @@ class TestFileCopyPlugin(LoggedTestCase):
             state.load()
             job = {
                 "name": "copy-docs",
-                "plugin": "file_copy",
+                "type": "copy",
                 "source_dir": source,
                 "sync_mode": "mirror",
                 "mirror_delete": True,
@@ -392,6 +487,7 @@ class TestFileCopyPlugin(LoggedTestCase):
             downloads = os.path.join(tmp, "downloads")
             os.makedirs(source, exist_ok=True)
             os.makedirs(os.path.join(downloads, "copy-docs"), exist_ok=True)
+            os.makedirs(os.path.join(downloads, "copy-docs"), exist_ok=True)
             with open(os.path.join(source, "keep.txt"), "w", encoding="utf-8") as handle:
                 handle.write("keep")
             stale = os.path.join(downloads, "copy-docs", "stale.txt")
@@ -401,7 +497,7 @@ class TestFileCopyPlugin(LoggedTestCase):
             state.load()
             job = {
                 "name": "copy-docs",
-                "plugin": "file_copy",
+                "type": "copy",
                 "source_dir": source,
                 "sync_mode": "mirror",
                 "mirror_delete": True,
@@ -418,6 +514,7 @@ class TestFileCopyPlugin(LoggedTestCase):
             downloads = os.path.join(tmp, "downloads")
             os.makedirs(source, exist_ok=True)
             os.makedirs(os.path.join(downloads, "copy-docs"), exist_ok=True)
+            os.makedirs(os.path.join(downloads, "copy-docs"), exist_ok=True)
             with open(os.path.join(source, "file.txt"), "w", encoding="utf-8") as handle:
                 handle.write("new")
             dest_path = os.path.join(downloads, "copy-docs", "file.txt")
@@ -427,7 +524,7 @@ class TestFileCopyPlugin(LoggedTestCase):
             state.load()
             job = {
                 "name": "copy-docs",
-                "plugin": "file_copy",
+                "type": "copy",
                 "source_dir": source,
                 "disable_versioning": True,
                 "overwrite_destination": True,
@@ -443,6 +540,7 @@ class TestFileCopyPlugin(LoggedTestCase):
             source = os.path.join(tmp, "source")
             downloads = os.path.join(tmp, "downloads")
             os.makedirs(source, exist_ok=True)
+            os.makedirs(os.path.join(downloads, "copy-docs"), exist_ok=True)
             target = os.path.join(source, "target.txt")
             link = os.path.join(source, "link.txt")
             with open(target, "w", encoding="utf-8") as handle:
@@ -453,7 +551,7 @@ class TestFileCopyPlugin(LoggedTestCase):
 
             job_block = {
                 "name": "copy-docs",
-                "plugin": "file_copy",
+                "type": "copy",
                 "source_dir": source,
                 "include": ["link.txt"],
                 "disable_versioning": True,
@@ -478,6 +576,7 @@ class TestFileCopyPlugin(LoggedTestCase):
             source = os.path.join(tmp, "source")
             downloads = os.path.join(tmp, "downloads")
             os.makedirs(source, exist_ok=True)
+            os.makedirs(os.path.join(downloads, "copy-docs"), exist_ok=True)
             target = os.path.join(source, "target.txt")
             link = os.path.join(source, "link.txt")
             with open(target, "w", encoding="utf-8") as handle:
@@ -487,7 +586,7 @@ class TestFileCopyPlugin(LoggedTestCase):
             state.load()
             job = {
                 "name": "copy-docs",
-                "plugin": "file_copy",
+                "type": "copy",
                 "source_dir": source,
                 "include": ["link.txt"],
                 "disable_versioning": True,
@@ -502,19 +601,20 @@ class TestFileCopyPlugin(LoggedTestCase):
             source = os.path.join(tmp, "source")
             downloads = os.path.join(tmp, "downloads")
             os.makedirs(source, exist_ok=True)
+            os.makedirs(os.path.join(downloads, "copy-docs"), exist_ok=True)
             with open(os.path.join(source, "file.txt"), "w", encoding="utf-8") as handle:
                 handle.write("payload")
             state = StateStore(os.path.join(tmp, "state.json"))
             state.load()
             job = {
                 "name": "copy-docs",
-                "plugin": "file_copy",
+                "type": "copy",
                 "source_dir": source,
                 "disable_versioning": True,
             }
             seen = []
 
-            def fake_run(cmd, check, capture_output, text):
+            def fake_run(cmd, check, capture_output, text, **kwargs):
                 _ = check, capture_output, text
                 seen.append(cmd[0])
                 shutil.copy2(cmd[-2], cmd[-1])
@@ -526,7 +626,7 @@ class TestFileCopyPlugin(LoggedTestCase):
                 return None
 
             with mock.patch("src.plugins.file_ops_plugin.shutil.which", side_effect=fake_which):
-                with mock.patch("src.plugins.file_ops_plugin.subprocess.run", side_effect=fake_run):
+                with mock.patch("subprocess.run", side_effect=fake_run):
                     result = run_job(plugin, job, state, downloads)
             self.assertTrue(result.updated)
             self.assertIn("cp", seen)
@@ -537,20 +637,21 @@ class TestFileCopyPlugin(LoggedTestCase):
             source = os.path.join(tmp, "source")
             downloads = os.path.join(tmp, "downloads")
             os.makedirs(source, exist_ok=True)
+            os.makedirs(os.path.join(downloads, "copy-docs"), exist_ok=True)
             with open(os.path.join(source, "file.txt"), "w", encoding="utf-8") as handle:
                 handle.write("payload")
             state = StateStore(os.path.join(tmp, "state.json"))
             state.load()
             job = {
                 "name": "copy-docs",
-                "plugin": "file_copy",
+                "type": "copy",
                 "source_dir": source,
                 "disable_versioning": True,
                 "metadata_policy": "minimal",
             }
             seen_cmds = []
 
-            def fake_run(cmd, check, capture_output, text):
+            def fake_run(cmd, check, capture_output, text, **kwargs):
                 _ = check, capture_output, text
                 seen_cmds.append(cmd)
                 shutil.copy2(cmd[-2], cmd[-1])
@@ -562,7 +663,7 @@ class TestFileCopyPlugin(LoggedTestCase):
                 return None
 
             with mock.patch("src.plugins.file_ops_plugin.shutil.which", side_effect=fake_which):
-                with mock.patch("src.plugins.file_ops_plugin.subprocess.run", side_effect=fake_run):
+                with mock.patch("subprocess.run", side_effect=fake_run):
                     result = run_job(plugin, job, state, downloads)
             self.assertTrue(result.updated)
             self.assertEqual(seen_cmds[0][0], "cp")
@@ -576,6 +677,7 @@ class TestFileMovePlugin(LoggedTestCase):
             source = os.path.join(tmp, "source")
             downloads = os.path.join(tmp, "downloads")
             os.makedirs(source, exist_ok=True)
+            os.makedirs(os.path.join(downloads, "move-docs"), exist_ok=True)
             source_file = os.path.join(source, "file.txt")
             with open(source_file, "w", encoding="utf-8") as handle:
                 handle.write("payload")
@@ -583,7 +685,7 @@ class TestFileMovePlugin(LoggedTestCase):
             state.load()
             job = {
                 "name": "move-docs",
-                "plugin": "file_move",
+                "type": "move",
                 "source_dir": source,
                 "disable_versioning": True,
             }
@@ -594,12 +696,38 @@ class TestFileMovePlugin(LoggedTestCase):
                 os.path.exists(os.path.join(downloads, "move-docs", "file.txt"))
             )
 
+    def test_move_allows_absolute_dest_dir(self):
+        plugin = FileMovePlugin()
+        with tempfile.TemporaryDirectory() as tmp:
+            source = os.path.join(tmp, "source")
+            downloads = os.path.join(tmp, "downloads")
+            dropbox = os.path.join(tmp, "Dropbox")
+            os.makedirs(source, exist_ok=True)
+            os.makedirs(dropbox, exist_ok=True)
+            source_file = os.path.join(source, "file.txt")
+            with open(source_file, "w", encoding="utf-8") as handle:
+                handle.write("payload")
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            job = {
+                "name": "move-docs",
+                "type": "move",
+                "source_dir": source,
+                "disable_versioning": True,
+                "dest_dir": dropbox,
+            }
+            result = run_job(plugin, job, state, downloads)
+            self.assertTrue(result.updated)
+            self.assertFalse(os.path.exists(source_file))
+            self.assertTrue(os.path.exists(os.path.join(dropbox, "file.txt")))
+
     def test_move_keeps_source_when_preflight_fails(self):
         plugin = FileMovePlugin()
         with tempfile.TemporaryDirectory() as tmp:
             source = os.path.join(tmp, "source")
             downloads = os.path.join(tmp, "downloads")
             os.makedirs(source, exist_ok=True)
+            os.makedirs(os.path.join(downloads, "copy-docs"), exist_ok=True)
             os.makedirs(os.path.join(downloads, "move-docs"), exist_ok=True)
             source_file = os.path.join(source, "file.txt")
             with open(source_file, "w", encoding="utf-8") as handle:
@@ -614,7 +742,7 @@ class TestFileMovePlugin(LoggedTestCase):
             state.load()
             job = {
                 "name": "move-docs",
-                "plugin": "file_move",
+                "type": "move",
                 "source_dir": source,
                 "disable_versioning": True,
                 "protect_destination": True,
@@ -629,6 +757,7 @@ class TestFileMovePlugin(LoggedTestCase):
             source = os.path.join(tmp, "source")
             downloads = os.path.join(tmp, "downloads")
             os.makedirs(source, exist_ok=True)
+            os.makedirs(os.path.join(downloads, "move-docs"), exist_ok=True)
             source_file = os.path.join(source, "file.txt")
             with open(source_file, "w", encoding="utf-8") as handle:
                 handle.write("payload")
@@ -636,7 +765,7 @@ class TestFileMovePlugin(LoggedTestCase):
             state.load()
             job = {
                 "name": "move-docs",
-                "plugin": "file_move",
+                "type": "move",
                 "source_dir": source,
                 "disable_versioning": True,
                 "dry_run": True,
@@ -655,6 +784,7 @@ class TestFileMovePlugin(LoggedTestCase):
             source = os.path.join(tmp, "source")
             downloads = os.path.join(tmp, "downloads")
             os.makedirs(source, exist_ok=True)
+            os.makedirs(os.path.join(downloads, "move-docs"), exist_ok=True)
             source_file = os.path.join(source, "file.txt")
             with open(source_file, "w", encoding="utf-8") as handle:
                 handle.write("payload")
@@ -662,7 +792,7 @@ class TestFileMovePlugin(LoggedTestCase):
             state.load()
             job = {
                 "name": "move-docs",
-                "plugin": "file_move",
+                "type": "move",
                 "source_dir": source,
                 "disable_versioning": True,
                 "transfer_mode": "hardlink",

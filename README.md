@@ -8,18 +8,22 @@ Wyrmcache pulls files from the internet and keeps versioned, local snapshots so 
 - Keep multiple versions so rollback is easy.
 - Avoid repeated large downloads by importing existing files.
 - Run jobs on a schedule and only keep new versions when outputs actually change.
-- Mix sources with plugins: `curl`, `github_release`, `git`, `shell`, `wget_crawler`, `html_index_wget_tar`.
+- Mix external plugins with core side-effect jobs.
 
-## Plugins at a glance
+## External Plugins At A Glance
 
 - `curl`: fetch files from direct URLs with change detection.
-- `file_copy`: copy matched files from a local source tree into workspace outputs.
-- `file_move`: move matched files from a local source tree (copy + atomic source cleanup).
 - `github_release`: mirror release assets from GitHub repos.
 - `git`: clone/pull repositories for offline source snapshots.
+- `git_shallow_clone`: keep a shallow working tree updated for downstream file copy/move jobs.
 - `shell`: run commands and version their output as artifacts.
 - `wget_crawler`: recursively mirror web content for offline browsing.
 - `html_index_wget_tar`: pick newest matching index entry, download, and package selected outputs.
+
+## Core Actions At A Glance
+
+- `copy`: stateless copy of matched files from a local source tree into a destination tree.
+- `move`: stateless move of matched files with atomic destination finalize and source cleanup.
 
 ## 2-minute quick start (wheel)
 
@@ -51,13 +55,12 @@ state_dir: ./.state
 temp_dir: ./.state/tmp
 workspaces:
   - name: quickstart
-    job_defaults:
-      plugin: shell
     jobs:
-      - name: now
-        command: "date -u"
-        version_command: "date -u +%s"
-        dest: quickstart/now.txt
+      - shell:
+          name: now
+          command: "date -u"
+          version_command: "date -u +%s"
+          dest: quickstart/now.txt
 YAML
 ```
 
@@ -130,11 +133,53 @@ python -m src --config quickstart.yaml --import-assets quickstart ./seed-assets
 
 ## Practical workflow: git docs to Dropbox
 
-Use a `git` job to mirror docs upstream, then `file_copy` with include/exclude globs
+Use a `git_shallow_clone` job to maintain an updated working tree, then `copy` with include/exclude globs
 to copy only documentation files into your Dropbox-backed workspace path.
-`file_copy` and `file_move` are safety-first: they preflight source/destination access,
+`copy` and `move` are safety-first: they preflight source/destination access,
 protect existing destination files by default, and use `rsync` when available with
 `cp`/Python fallback.
+
+Example config (triggered by upstream repo changes, shallow checkout, copy docs to Dropbox):
+
+```yaml
+workspace_root: "${HOME}/Dropbox/wyrmcache"
+state_dir: "${HOME}/.state/wyrmcache"
+temp_dir: "${HOME}/.state/wyrmcache/tmp"
+
+workspaces:
+  - name: repo-docs-sync
+    trigger:
+      - git:
+          name: upstream-check
+          url: "https://github.com/OWNER/REPO.git"
+          dest: "trigger/repo.git"
+          shallow: true
+          depth: 1
+    jobs:
+      - git_shallow_clone:
+          name: checkout-docs
+          url: "https://github.com/OWNER/REPO.git"
+          ref: "main"
+          depth: 1
+          dest: "repo-worktree"
+      - copy:
+          name: copy-docs-to-dropbox
+          source_dir: "repo-worktree"
+          include:
+            - "docs/**"
+            - "README.md"
+          exclude:
+            - "**/.git/**"
+          dest_dir: "${HOME}/Dropbox/wyrmcache"
+          overwrite_destination: true
+          protect_destination: false
+```
+
+Run:
+
+```bash
+python -m src --config your-config.yaml
+```
 
 Key file plugin options:
 - `dry_run: true` validates and reports without writing.
@@ -143,7 +188,7 @@ Key file plugin options:
 - `sync_mode: mirror` enables destination reconciliation; pair with `mirror_delete: true`.
 - `max_deletes` guards mirror delete volume.
 - `link_policy: reject|follow` controls source symlink handling.
-- `transfer_mode: copy|hardlink` controls transfer semantics (`hardlink` on `file_move` only).
+- `transfer_mode: copy|hardlink` controls transfer semantics (`hardlink` on `move` only).
 - `metadata_policy: preserve|minimal` controls metadata copy behavior.
 
 ## Developer quick start (clone + test)

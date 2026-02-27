@@ -6,7 +6,8 @@ import sys
 import time
 from typing import Any, Dict, List
 
-from .core import PluginRegistry, StateStore, job_key_for_config, run_job
+from .core import PluginRegistry, StateStore, job_key_for_config, run_typed_job
+from .job_types import job_name_for_config, job_type_for_config
 from .notifications import (
     AppriseNotificationPlugin,
     NotificationQueue,
@@ -79,7 +80,7 @@ def _execute_workspace_jobs(
         if not _is_job_enabled(job):
             _print_disabled_job_row(
                 name=name,
-                plugin_name=job.get("plugin", ""),
+                plugin_name=job_type_for_config(job) or "",
                 name_width=name_width,
                 plugin_width=plugin_width,
                 status_width=status_width,
@@ -87,9 +88,9 @@ def _execute_workspace_jobs(
             )
             total_skipped += 1
             continue
-        plugin_name = job.get("plugin")
+        plugin_name = job_type_for_config(job)
         if not plugin_name:
-            print(_colorize(f"Job missing plugin: {name}", "red"), file=sys.stderr)
+            print(_colorize(f"Job missing type: {name}", "red"), file=sys.stderr)
             errors += 1
             continue
         with start_span(
@@ -177,7 +178,7 @@ def _prepare_workspace_job_config(
     job_config["output_dir"] = run_stage_dir
     job_config["keep_versions"] = None
     job_config["use_epoch_dirs"] = False
-    job_name = job_config.get("name", job_config.get("plugin", "job"))
+    job_name = job_name_for_config(job_config)
     job_config["stdout_log_path"] = os.path.join(log_root, f"{job_name}.stdout.log")
     job_config["stderr_log_path"] = os.path.join(log_root, f"{job_name}.stderr.log")
     return job_config, job_name
@@ -211,14 +212,13 @@ def _run_job_with_retries(
     run_stage_dir: str,
     failed_retry: int,
 ) -> tuple[Any, int, Dict[str, Any], str, Any]:
-    plugin = registry.get(plugin_name)
     job_key = job_key_for_config(job_config)
     plugin_state = state.get_plugin_state(plugin_name)
     previous_outcome = plugin_state.get("last_outcome", {}).get(job_key)
     attempt = 0
     while True:
         try:
-            result = run_job(plugin, job_config, state, run_stage_dir)
+            result = run_typed_job(registry, job_config, state, run_stage_dir)
             return result, attempt, plugin_state, job_key, previous_outcome
         except Exception:
             if attempt >= failed_retry:
@@ -348,8 +348,8 @@ def _print_trigger_skipped_jobs(
     name_width, plugin_width, status_width, updated_width = _print_job_table_header(jobs)
     skipped = 0
     for job in jobs:
-        name = job.get("name", job.get("plugin", "job"))
-        plugin_name = job.get("plugin", "")
+        name = job_name_for_config(job)
+        plugin_name = job_type_for_config(job) or ""
         message = _colorize(reason, "yellow")
         print(
             f"{name.ljust(name_width)} "

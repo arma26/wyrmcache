@@ -50,17 +50,23 @@ Wyrmcache reads one YAML config that defines global paths, environment defaults,
 
 # JOB KEYS
 
-`plugin`
-: Plugin name (for example: curl, github_release, git, shell, file_copy, file_move).
+`curl`, `github_release`, `git`, `git_shallow_clone`, `shell`, `copy`, `move`, `wget_crawler`, `html_index_wget_tar`
+: Each job item is a single-key mapping whose key is the job kind and whose value is the nested job config.
+
+`name`
+: Job identifier inside the nested job config.
 
 `enabled`, `output`
-: Execution and output controls.
+: Execution and output controls inside the nested job config.
 
 `frequency`, `timeout`, `failed_retry`
 : Scheduling and retry behavior.
 
 `dest`, `dest_dir`, `cwd`
 : Output and execution path controls (plugin-dependent).
+
+`create_dest_dir`, `file_mode`, `dir_mode`
+: Core file action controls for `copy` and `move`.
 
 # PRECEDENCE
 

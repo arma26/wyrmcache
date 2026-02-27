@@ -12,7 +12,9 @@ import errno
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, List, Tuple
 
+from .job_types import is_core_action_type, job_name_for_config, job_type_for_config
 from .otel import get_tracer, mark_span_error, start_span
+from .subprocess_wrapper import merge_subprocess_env, run_subprocess
 
 
 @dataclass
@@ -329,7 +331,7 @@ def write_manifest(
     manifest_path = os.path.join(os.path.dirname(final_path), manifest_name)
     effective_local = local_version if local_version is not None else remote_version
     payload = {
-        "job_name": job_config.get("name", job_config.get("plugin", "job")),
+        "job_name": job_name_for_config(job_config),
         "plugin": plugin_name,
         "resource_key": resource.key,
         "relative_path": resource.relative_path,
@@ -412,10 +414,10 @@ def resolve_job_config(job: Dict[str, Any], downloads_dir: str) -> Dict[str, Any
     if "allow_multiple_prunes" not in job_config:
         job_config["allow_multiple_prunes"] = False
 
-    name = job_config.get("name", job_config.get("plugin", "job"))
-    plugin_name = job_config.get("plugin")
+    name = job_name_for_config(job_config)
+    plugin_name = job_type_for_config(job_config)
     use_epoch_dirs = job_config.get("use_epoch_dirs", True)
-    if plugin_name == "git":
+    if plugin_name in {"git", "git_shallow_clone"}:
         use_epoch_dirs = False
     if job_config.get("disable_versioning"):
         use_epoch_dirs = False
@@ -457,6 +459,30 @@ def resolve_job_config(job: Dict[str, Any], downloads_dir: str) -> Dict[str, Any
 
 
 def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_dir: str) -> PluginResult:
+    return _run_plugin_job(plugin, job, state, downloads_dir)
+
+
+def run_typed_job(
+    registry: PluginRegistry,
+    job: Dict[str, Any],
+    state: StateStore,
+    downloads_dir: str,
+) -> PluginResult:
+    job_type = job_type_for_config(job)
+    if not job_type:
+        raise ValueError("Job missing type")
+    if is_core_action_type(job_type):
+        from .core_actions import run_core_action_job
+
+        return run_core_action_job(job, state, downloads_dir)
+    plugin = registry.get(job_type)
+    job_config = dict(job)
+    job_config.setdefault("type", job_type)
+    job_config.setdefault("plugin", job_type)
+    return _run_plugin_job(plugin, job_config, state, downloads_dir)
+
+
+def _run_plugin_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_dir: str) -> PluginResult:
     """Execute a job using the plugin workflow and update state."""
     job_config = resolve_job_config(job, downloads_dir)
     command_cwd = resolve_job_cwd(job_config)
@@ -503,7 +529,7 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
         )
         _cleanup_temp_root(
             job_config.get("temp_root"),
-            job_config.get("name", job_config.get("plugin", "job")),
+            job_name_for_config(job_config),
         )
         return PluginResult(updated=False, message="executed without output")
     try:
@@ -552,7 +578,7 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
 
                 ensure_dir(os.path.dirname(abs_dest_path))
                 temp_root = job_config.get("temp_root")
-                job_name = job_config.get("name", job_config.get("plugin", "job"))
+                job_name = job_name_for_config(job_config)
                 temp_path = download_to_temp(abs_dest_path, temp_root, job_name)
                 try:
                     plugin.fetch(resource, temp_path)
@@ -642,7 +668,7 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
     )
     _cleanup_temp_root(
         job_config.get("temp_root"),
-        job_config.get("name", job_config.get("plugin", "job")),
+        job_name_for_config(job_config),
     )
     plugin.after_job(job_config, plugin_state)
     if updated:
@@ -762,7 +788,7 @@ def _run_command(
     if not command:
         return
     _log_subprocess_command(stdout_log_path, command, shell=True)
-    result = subprocess.run(
+    result = run_subprocess(
         command,
         shell=True,
         capture_output=True,
@@ -815,7 +841,7 @@ def _version_override_says_same(
     if not local_path or not os.path.exists(local_path):
         return False
 
-    merged_env = dict(env or os.environ)
+    merged_env = merge_subprocess_env(env)
     merged_env["LOCAL_PATH"] = local_path
     merged_env["REMOTE_PATH"] = temp_path
     if local_version is not None:
@@ -823,7 +849,7 @@ def _version_override_says_same(
     if remote_version is not None:
         merged_env["REMOTE_VERSION"] = remote_version
     _log_subprocess_command(stdout_log_path, command, shell=True)
-    result = subprocess.run(
+    result = run_subprocess(
         command,
         shell=True,
         env=merged_env,
@@ -917,8 +943,8 @@ def _frequency_seconds(value: str) -> int:
 
 def job_key_for_config(job_config: Dict[str, Any]) -> str:
     """Return a stable key for job frequency tracking."""
-    name = job_config.get("name", job_config.get("plugin", "job"))
-    return f"{job_config.get('plugin', 'job')}:{name}"
+    job_type = job_type_for_config(job_config) or "job"
+    return f"{job_type}:{job_name_for_config(job_config)}"
 
 
 def resolve_job_cwd(

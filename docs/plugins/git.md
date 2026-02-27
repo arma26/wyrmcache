@@ -2,6 +2,9 @@
 
 Mirrors a Git repository by default and supports optional shallow clones.
 
+If you need an actual shallow working tree for downstream file operations, use
+`git_shallow_clone` instead.
+
 ## Required fields
 
 - `plugin: git`

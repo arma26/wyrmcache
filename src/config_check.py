@@ -3,6 +3,7 @@ import sys
 from typing import Any, Dict, List
 
 from .app import load_config_file
+from .job_types import job_name_for_config, job_type_for_config
 from .plugins.html_index_wget_tar_plugin import HtmlIndexWgetTarPlugin
 
 
@@ -23,8 +24,8 @@ def validate_config(config: Dict[str, Any]) -> List[str]:
         if not isinstance(job, dict):
             errors.append(f"Job {index} must be a mapping.")
             continue
-        if "plugin" not in job:
-            errors.append(f"Job {index} is missing required key: plugin.")
+        if job_type_for_config(job) is None:
+            errors.append(f"Job {index} is missing required key: type.")
 
     return errors
 
@@ -82,9 +83,9 @@ def _validate_html_index_selection(config: Dict[str, Any], args: argparse.Namesp
         if args.selection_workspace and workspace_name != args.selection_workspace:
             continue
         for job in workspace.get("jobs", []):
-            if job.get("plugin") != plugin.name:
+            if job_type_for_config(job) != plugin.name:
                 continue
-            job_name = str(job.get("name", plugin.name))
+            job_name = job_name_for_config(job)
             if args.selection_job and job_name != args.selection_job:
                 continue
             matches += 1

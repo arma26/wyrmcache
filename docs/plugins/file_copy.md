@@ -1,6 +1,7 @@
-# file_copy plugin
+# copy core action
 
-Copies matched files from a local source directory into the job output directory.
+Copies matched files from a local source directory into the destination tree.
+Unlike external plugins, `copy` is a built-in stateless side-effect job.
 
 ## Use cases
 
@@ -10,7 +11,8 @@ Copies matched files from a local source directory into the job output directory
 
 ## Required fields
 
-- `plugin: file_copy`
+- `copy:`
+  - Nested job config mapping.
 - `source_dir`: source directory to read files from.
   - Absolute path is used directly.
   - Relative path is resolved from the job `output_dir` (useful for chained jobs).
@@ -20,7 +22,16 @@ Copies matched files from a local source directory into the job output directory
 
 - `include`: string or list of glob patterns. Default: `["**/*"]`.
 - `exclude`: string or list of glob patterns. Default: `[]`.
-- `dest_dir`: destination prefix under `output_dir`. Default: `"."`.
+- `dest_dir`: destination prefix. Default: `"."`.
+  - Relative value: resolved under `output_dir`.
+  - Absolute value: writes directly to that absolute path.
+- `create_dest_dir`: boolean. Default: `false`.
+  - If true, creates the declared destination root when it is missing.
+  - For absolute `dest_dir`, only that exact destination root may be created; its parent must already exist.
+- `file_mode`: optional octal string or integer mode for destination files, for example `"0644"`.
+  - Applied to files this job creates or overwrites.
+- `dir_mode`: optional octal string or integer mode for destination directories, for example `"0755"`.
+  - Applied when this job creates the destination root.
 - `dry_run`: boolean. Default: `false`.
   - Validates and plans only. No files are written.
 - `protect_destination`: boolean. Default: `true` (or `false` if overwrite is enabled).
@@ -34,7 +45,7 @@ Copies matched files from a local source directory into the job output directory
 - `link_policy`: `reject` (default) or `follow`.
   - `allow_symlinks: true` remains supported and maps to `link_policy: follow`.
 - `transfer_mode`: `copy` (default) or `hardlink`.
-  - `hardlink` is rejected for `file_copy` (supported on `file_move` only).
+- `hardlink` is rejected for `copy` (supported on `move` only).
 - `metadata_policy`: `preserve` (default) or `minimal`.
 - `use_rsync`: boolean. Default: `true`.
   - Uses `rsync` when available.
@@ -49,6 +60,8 @@ Preflight checks run before transfer:
 - each selected source exists, is a regular file, and is readable
 - destination parent path is writable/executable
 - destination overwrite policy is enforced
+- destination root creation is opt-in and limited to the declared root only
+- file and directory mode values are validated before any writes
 
 Writes use staged temp files and atomic finalize in core.
 
@@ -66,13 +79,14 @@ Adds timing attributes under each download span:
 - Symlinks are ignored unless link policy follows symlinks.
 - Relative `source_dir` is resolved from the job `output_dir`, not from process cwd.
 - `sync_mode: mirror` only deletes files that are both under `dest_dir` and match include/exclude scope.
+  - For absolute `dest_dir`, mirror deletes are scoped to that absolute destination tree.
 
 ## Incompatible or conflicting options
 
 - `overwrite_destination: true` with `protect_destination: true` is invalid.
 - `sync_mode: mirror` with planned deletes requires `mirror_delete: true`.
 - `max_deletes` aborts run if planned deletes exceed threshold.
-- `transfer_mode: hardlink` is not allowed for `file_copy`.
-- `output: false` is not useful with `file_copy`.
-  - `output: false` is for command-only jobs and bypasses plugin resource processing.
+- `transfer_mode: hardlink` is not allowed for `copy`.
+- `output: false` is not useful with `copy`.
+- `output: false` is for command-only jobs and bypasses action processing.
 - `dry_run: true` means no files are copied even when matches exist.
