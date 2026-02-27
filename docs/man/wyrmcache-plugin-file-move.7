@@ -1,0 +1,96 @@
+.SH move core action
+Moves matched files from a local source directory into the destination
+tree.
+.PP
+\f[CR]move\f[R] uses copy\-to\-temp + atomic finalize for destination,
+then removes source only after destination finalize succeeds.
+.SS Use cases
+.IP \(bu 2
+Move completed build artifacts into a synced folder.
+.IP \(bu 2
+Drain a staging directory safely without partial destination writes.
+.SS Required fields
+.IP \(bu 2
+\f[CR]move:\f[R]
+.RS 2
+.IP \(bu 2
+Nested job config mapping.
+.RE
+.IP \(bu 2
+\f[CR]source_dir\f[R]: source directory to read files from.
+.RS 2
+.IP \(bu 2
+Absolute path is used directly.
+.IP \(bu 2
+Relative path is resolved from the job \f[CR]output_dir\f[R].
+.RE
+.IP \(bu 2
+\f[CR]cwd\f[R]: accepted for config consistency but not used by file
+move operations.
+.SS Optional fields
+Same as \f[CR]copy\f[R] (including \f[CR]rsync_args\f[R], mirror
+options, and metadata/link policy):
+.IP \(bu 2
+\f[CR]include\f[R], \f[CR]exclude\f[R]
+.IP \(bu 2
+\f[CR]dest_dir\f[R]
+.IP \(bu 2
+\f[CR]create_dest_dir\f[R]
+.IP \(bu 2
+\f[CR]file_mode\f[R]
+.IP \(bu 2
+\f[CR]dir_mode\f[R]
+.IP \(bu 2
+\f[CR]dry_run\f[R]
+.IP \(bu 2
+\f[CR]protect_destination\f[R]
+.IP \(bu 2
+\f[CR]overwrite_destination\f[R] / \f[CR]overwrite\f[R]
+.IP \(bu 2
+\f[CR]allow_symlinks\f[R]
+.IP \(bu 2
+\f[CR]use_rsync\f[R]
+.SS Safety model
+.IP "1." 3
+Preflight validate source and destination permissions/paths.
+.IP "2." 3
+Copy source file into temp path.
+.IP "3." 3
+Atomically finalize destination.
+.IP "4." 3
+Remove source via atomic rename+unlink cleanup.
+.PP
+If step 3 fails, source file is not removed.
+.SS OTel
+Adds timing attributes under each download span:
+.IP \(bu 2
+\f[CR]plugin.timing.preflight.*\f[R]
+.IP \(bu 2
+\f[CR]plugin.timing.transfer.*\f[R]
+.IP \(bu 2
+\f[CR]plugin.timing.cleanup.*\f[R]
+.SS Edge cases
+.IP \(bu 2
+\f[CR]dry_run: true\f[R] performs validation only.
+Source files are not removed.
+.IP \(bu 2
+If source file disappears between listing and finalize cleanup, cleanup
+is skipped.
+.IP \(bu 2
+Symlink handling follows \f[CR]allow_symlinks\f[R].
+.IP \(bu 2
+\f[CR]transfer_mode: hardlink\f[R] is supported for \f[CR]move\f[R].
+.SS Incompatible or conflicting options
+.IP \(bu 2
+\f[CR]overwrite_destination: true\f[R] with
+\f[CR]protect_destination: true\f[R] is invalid.
+.IP \(bu 2
+\f[CR]sync_mode: mirror\f[R] with planned deletes requires
+\f[CR]mirror_delete: true\f[R].
+.IP \(bu 2
+\f[CR]max_deletes\f[R] aborts run if planned deletes exceed threshold.
+.IP \(bu 2
+\f[CR]output: false\f[R] is not useful with \f[CR]move\f[R] (action
+phase is bypassed).
+.IP \(bu 2
+\f[CR]dry_run: true\f[R] means nothing is moved, only validated/planned.

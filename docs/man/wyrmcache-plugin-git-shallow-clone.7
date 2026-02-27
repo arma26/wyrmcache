@@ -1,0 +1,70 @@
+.SH git_shallow_clone plugin
+Tracks a Git remote and keeps a shallow working tree updated locally.
+.PP
+Use this when you want actual files (for example docs) to exist on disk
+after each run.
+.SS Required fields
+.IP \(bu 2
+\f[CR]plugin: git_shallow_clone\f[R]
+.IP \(bu 2
+\f[CR]url\f[R]
+.IP \(bu 2
+\f[CR]dest\f[R] (relative path)
+.SS Optional fields
+.IP \(bu 2
+\f[CR]depth\f[R] (positive int, default \f[CR]1\f[R])
+.IP \(bu 2
+\f[CR]ref\f[R] (string, default \f[CR]HEAD\f[R]): branch/tag/ref to
+track.
+.IP \(bu 2
+\f[CR]clean\f[R] (bool, default \f[CR]true\f[R]): run
+\f[CR]git clean \-fdx\f[R] after reset.
+.IP \(bu 2
+\f[CR]env\f[R]: environment variables for git subprocesses.
+.IP \(bu 2
+\f[CR]cwd\f[R]: working directory for git subprocesses.
+Absolute path, or relative to job \f[CR]output_dir\f[R].
+.SS Behavior
+.IP \(bu 2
+Computes remote version with \f[CR]git ls\-remote <url> <ref>\f[R].
+.IP \(bu 2
+First run:
+.RS 2
+.IP \(bu 2
+clones a shallow working tree to destination
+(\f[CR]git clone \-\-depth <N> ...\f[R]).
+.RE
+.IP \(bu 2
+Later runs:
+.RS 2
+.IP \(bu 2
+fetches shallow updates and hard\-resets to fetched head.
+.IP \(bu 2
+optional clean step removes local untracked files.
+.RE
+.IP \(bu 2
+Writes \f[CR].clone\-status\f[R] marker used by core version tracking.
+.SS OTel
+.IP \(bu 2
+\f[CR]plugin.timing.ls_remote.*\f[R]
+.IP \(bu 2
+\f[CR]plugin.timing.clone.*\f[R] on first run
+.IP \(bu 2
+\f[CR]plugin.timing.fetch.*\f[R]
+.IP \(bu 2
+\f[CR]plugin.timing.reset.*\f[R]
+.IP \(bu 2
+\f[CR]plugin.timing.clean.*\f[R] when enabled
+.SS Edge cases
+.IP \(bu 2
+Destination is required and must be relative.
+.IP \(bu 2
+\f[CR]depth\f[R] must be a positive integer.
+.IP \(bu 2
+If \f[CR]git ls\-remote\f[R] returns no SHA for the requested ref, the
+job fails.
+.SS Incompatible or conflicting options
+.IP \(bu 2
+Absolute \f[CR]dest\f[R] is rejected.
+.IP \(bu 2
+\f[CR]output: false\f[R] bypasses plugin transfer logic.

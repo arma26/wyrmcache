@@ -1,0 +1,61 @@
+.SH Plugin Docs
+Plugins are for external integrations.
+Core side\-effect jobs like \f[CR]copy\f[R] and \f[CR]move\f[R] are
+built in and are documented separately until the docs tree is
+reorganized.
+.IP \(bu 2
+curl
+.IP \(bu 2
+git
+.IP \(bu 2
+git_shallow_clone
+.IP \(bu 2
+github_release
+.IP \(bu 2
+shell
+.IP \(bu 2
+wget_crawler
+.IP \(bu 2
+html_index_wget_tar
+.PP
+Each page documents:
+.IP \(bu 2
+required and optional fields
+.IP \(bu 2
+runtime behavior
+.IP \(bu 2
+OTel timing attributes
+.IP \(bu 2
+edge cases
+.IP \(bu 2
+incompatible/conflicting options
+.SS Git Plugin Selection
+.IP \(bu 2
+\f[CR]git\f[R]:
+.RS 2
+.IP \(bu 2
+Best as a lightweight trigger/gate.
+.IP \(bu 2
+Tracks remote state from \f[CR]ls\-remote\f[R].
+.IP \(bu 2
+Does not maintain a working tree checkout for downstream file
+operations.
+.RE
+.IP \(bu 2
+\f[CR]git_shallow_clone\f[R]:
+.RS 2
+.IP \(bu 2
+Best when you need actual repository files locally.
+.IP \(bu 2
+Maintains a shallow working tree and updates it on remote changes.
+.IP \(bu 2
+Good for pipelines that copy/move checked\-out files (for example into
+Dropbox).
+.RE
+.IP \(bu 2
+\f[CR]github_release\f[R]:
+.RS 2
+.IP \(bu 2
+Best when you only care about release assets, not repository source
+trees.
+.RE

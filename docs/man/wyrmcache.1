@@ -1,52 +1,51 @@
-.TH WYRMCACHE 1 "February 2026" "wyrmcache" "User Commands"
 .SH NAME
 wyrmcache \- versioned offline asset runner with plugin jobs
 .SH SYNOPSIS
-.B wyrmcache
-[\fB\-\-config\fR PATH]
-[\fB\-\-allow\-multiple\-prunes\fR]
-[\fB\-\-ignore\-lockfile\fR]
-[\fB\-\-lock\fR | \fB\-\-unlock\fR]
-[\fB\-\-debug\-job\-logs\fR off|on-error|always]
-[\fB\-\-import\-assets\fR WORKSPACE SOURCE_DIR]
-[\fB\-\-man\fR]
-[\fB\-\-man\-config\fR]
+\f[B]wyrmcache\f[R] [\f[B]\(enconfig\f[R] PATH]
+[\f[B]\(enallow\-multiple\-prunes\f[R]] [\f[B]\(enignore\-lockfile\f[R]]
+[\f[B]\(enlock\f[R] | \f[B]\(enunlock\f[R]]
+[\f[B]\(endebug\-job\-logs\f[R] off|on\-error|always]
+[\f[B]\(enimport\-assets\f[R] WORKSPACE SOURCE_DIR] [\f[B]\(enman\f[R]]
+[\f[B]\(enman\-config\f[R]]
 .SH DESCRIPTION
-\fBwyrmcache\fR executes workspace jobs, stages outputs, and promotes versioned epochs when configured artifacts change.
+\f[B]wyrmcache\f[R] executes workspace jobs, stages outputs, and
+promotes versioned epochs when configured artifacts change.
 .SH OPTIONS
 .TP
-\fB\-\-config\fR PATH
-Path to the YAML config file. Default: \fIconfig.yaml\fR.
+\f[B]\(enconfig\f[R] PATH
+Path to the YAML config file.
+Default: \f[I]config.yaml\f[R].
 .TP
-\fB\-\-allow\-multiple\-prunes\fR
+\f[B]\(enallow\-multiple\-prunes\f[R]
 Allow pruning more than one version in a single run.
 .TP
-\fB\-\-ignore\-lockfile\fR
+\f[B]\(enignore\-lockfile\f[R]
 Ignore an existing run lockfile.
 .TP
-\fB\-\-lock\fR
+\f[B]\(enlock\f[R]
 Create a manual lockfile and exit.
 .TP
-\fB\-\-unlock\fR
+\f[B]\(enunlock\f[R]
 Remove a manual lockfile and exit.
 .TP
-\fB\-\-debug\-job\-logs\fR off|on-error|always
-Print per-job stdout/stderr logs to stderr.
+\f[B]\(endebug\-job\-logs\f[R] off|on\-error|always
+Print per\-job stdout/stderr logs to stderr.
 .TP
-\fB\-\-import\-assets\fR WORKSPACE SOURCE_DIR
-Import local files into workspace staging/promotion using artifact and asset filters.
+\f[B]\(enimport\-assets\f[R] WORKSPACE SOURCE_DIR
+Import local files into workspace staging/promotion using artifact and
+asset filters.
 .TP
-\fB\-\-man\fR
+\f[B]\(enman\f[R]
 Print CLI manpage command and installed path, then exit.
 .TP
-\fB\-\-man\-config\fR
+\f[B]\(enman\-config\f[R]
 Print config manpage command and installed path, then exit.
 .SH FILES
 .TP
-\fBCONFIG.md\fR
+\f[B]CONFIG.md\f[R]
 Extended config reference in the project.
 .TP
-\fBdocs/SCOPES.md\fR
+\f[B]docs/SCOPES.md\f[R]
 Scope inheritance and exception reference.
 .SH SEE ALSO
-.BR wyrmcache-config (5)
+\f[B]wyrmcache\-config\f[R](5)

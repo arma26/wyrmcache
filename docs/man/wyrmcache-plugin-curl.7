@@ -1,0 +1,70 @@
+.SH curl plugin
+Downloads a single URL with \f[CR]curl\f[R] and avoids unnecessary
+re\-downloads using ETag / Last\-Modified / Content\-Length headers.
+.SS Required fields
+.IP \(bu 2
+\f[CR]plugin: curl\f[R]
+.IP \(bu 2
+\f[CR]url\f[R]
+.SS Optional fields
+.IP \(bu 2
+\f[CR]dest\f[R]: destination file path (relative).
+Default: URL basename.
+.IP \(bu 2
+\f[CR]cwd\f[R]: working directory for curl subprocesses.
+Absolute path, or relative to job \f[CR]output_dir\f[R].
+.IP \(bu 2
+\f[CR]dest_dir\f[R]: optional destination prefix (handled by core path
+resolution).
+.IP \(bu 2
+\f[CR]timeout\f[R]: number (seconds), frequency\-style string
+(\f[CR]minute\f[R], \f[CR]2.5 days\f[R]), \f[CR]0\f[R], or
+\f[CR]null\f[R].
+.RS 2
+.IP \(bu 2
+\f[CR]0\f[R]/\f[CR]null\f[R] disables timeout.
+.RE
+.IP \(bu 2
+\f[CR]timeout_seconds\f[R]: legacy alias for \f[CR]timeout\f[R].
+.IP \(bu 2
+\f[CR]user_agent\f[R]: default \f[CR]wyrmcache\f[R].
+.IP \(bu 2
+\f[CR]curl_args\f[R]: string or list; appended to curl commands.
+.IP \(bu 2
+\f[CR]log_timing\f[R]: boolean (default \f[CR]false\f[R]); emits curl
+phase metrics.
+.SS Behavior
+.IP \(bu 2
+Performs a HEAD request first to compute remote version.
+.IP \(bu 2
+Sends conditional headers when prior version exists:
+.RS 2
+.IP \(bu 2
+\f[CR]If\-None\-Match\f[R] for ETag\-backed version
+.IP \(bu 2
+\f[CR]If\-Modified\-Since\f[R] for last\-modified\-backed version
+.RE
+.IP \(bu 2
+Skips download on \f[CR]304 Not Modified\f[R].
+.SS OTel
+.IP \(bu 2
+\f[CR]plugin.timing.head.*\f[R] from HEAD timing.
+.IP \(bu 2
+\f[CR]plugin.timing.get.*\f[R] from GET timing when
+\f[CR]log_timing\f[R] output is parsed.
+.SS Edge cases
+.IP \(bu 2
+If server omits ETag and Last\-Modified, version may be \f[CR]None\f[R];
+updates depend on content comparison/finalize behavior.
+.IP \(bu 2
+Timeout parsing rejects booleans and unknown units.
+.IP \(bu 2
+Legacy state values are treated as ETag for backward compatibility.
+.SS Incompatible or conflicting options
+.IP \(bu 2
+\f[CR]log_timing\f[R] must be boolean.
+.IP \(bu 2
+\f[CR]timeout\f[R] must not be boolean.
+.IP \(bu 2
+\f[CR]output: false\f[R] bypasses plugin transfer logic (use command
+jobs instead).

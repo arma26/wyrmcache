@@ -1,0 +1,130 @@
+.SH Config Scope And Precedence
+This document explains how values flow from global config to workspace
+config to job config, and where behavior intentionally differs.
+.SS Base model
+Most fields follow this precedence:
+.PP
+\f[CR]job\f[R] > \f[CR]workspace\f[R] > \f[CR]global\f[R] > built\-in
+default
+.PP
+If a field exists at a higher\-precedence scope, it overrides lower
+scopes.
+.SS Environment scope
+Environment maps are merged with this precedence:
+.PP
+\f[CR]job.env\f[R] > \f[CR]workspace.env\f[R] >
+\f[CR]workspace.env_file\f[R] > \f[CR]global.env\f[R] > process env
+.PP
+Notes:
+.IP \(bu 2
+\f[CR]workspace.env_file\f[R] is optional and loaded per workspace.
+.IP \(bu 2
+\f[CR]workspace.env_file\f[R] path is absolute, or relative to the main
+config file directory.
+.IP \(bu 2
+Workspace env\-file keys override global env keys but do not remove keys
+not mentioned in the file.
+.IP \(bu 2
+String interpolation uses the merged environment available at that
+scope.
+.SS Job defaults scope
+.IP \(bu 2
+\f[CR]workspace.job_defaults\f[R] applies to all jobs in that workspace.
+.IP \(bu 2
+Workspace defaults are layered on top of inherited global defaults
+(\f[CR]frequency\f[R], \f[CR]timeout\f[R]).
+.IP \(bu 2
+Explicit job fields still win.
+.SS Plugin config scope
+\f[CR]plugin_config\f[R] applies defaults before job interpolation:
+.IP "1." 3
+\f[CR]plugin_config[\(dq*\(dq]\f[R] applies to every plugin job.
+.IP "2." 3
+\f[CR]plugin_config[\(dq<plugin_name>\(dq]\f[R] overlays
+plugin\-specific defaults.
+.IP "3." 3
+explicit job fields override both.
+.SS Fields that do not follow normal scope inheritance
+.IP \(bu 2
+\f[CR]notifications\f[R]:
+.RS 2
+.IP \(bu 2
+Defined globally only.
+.IP \(bu 2
+Workspaces and jobs cannot define \f[CR]notifications\f[R] blocks.
+.IP \(bu 2
+Jobs may select global handlers via \f[CR]notification_handlers\f[R].
+.RE
+.IP \(bu 2
+\f[CR]enabled\f[R]:
+.RS 2
+.IP \(bu 2
+\f[CR]workspace.enabled: false\f[R] disables all jobs in that workspace.
+.IP \(bu 2
+jobs are still itemized as skipped in logs/summary.
+.IP \(bu 2
+\f[CR]job.enabled\f[R] is evaluated per job when workspace is enabled.
+.RE
+.IP \(bu 2
+\f[CR]output\f[R]:
+.RS 2
+.IP \(bu 2
+Job\-only.
+.IP \(bu 2
+\f[CR]output: false\f[R] runs commands/hooks without output artifact
+versioning flow.
+.RE
+.IP \(bu 2
+\f[CR]artifacts\f[R]:
+.RS 2
+.IP \(bu 2
+Workspace\-only promotion filter.
+.IP \(bu 2
+Controls whether a staged workspace epoch is promoted.
+.IP \(bu 2
+Not inherited from global scope.
+.RE
+.IP \(bu 2
+\f[CR]disable_versioning\f[R]:
+.RS 2
+.IP \(bu 2
+Validation applies across workspace/job defaults/jobs as a combined
+policy.
+.IP \(bu 2
+Cannot conflict with workspace \f[CR]artifacts\f[R] rules.
+.RE
+.IP \(bu 2
+\f[CR]allow_multiple_prunes\f[R]:
+.RS 2
+.IP \(bu 2
+Workspace flag can fan out to jobs that omit the field.
+.IP \(bu 2
+CLI \f[CR]\-\-allow\-multiple\-prunes\f[R] can force\-enable for jobs at
+runtime.
+.RE
+.IP \(bu 2
+\f[CR]otel\f[R]:
+.RS 2
+.IP \(bu 2
+Global runtime config block.
+.IP \(bu 2
+Not workspace/job scoped.
+.RE
+.IP \(bu 2
+\f[CR]notifications\f[R] and lock controls:
+.RS 2
+.IP \(bu 2
+lock behavior is CLI/runtime state, not a scoped config value.
+.RE
+.SS Frequency, timeout, and failed\-build retention
+These support intentional inheritance:
+.IP \(bu 2
+\f[CR]frequency\f[R]: job > workspace > global
+.IP \(bu 2
+\f[CR]timeout\f[R]: job > workspace > global
+.IP \(bu 2
+\f[CR]keep_failed_builds\f[R]: workspace > global
+.SS Practical rule of thumb
+If uncertain, put shared defaults in global scope, workspace\-specific
+behavior in workspace scope, and one\-off behavior in job scope.
+Use this document to check exceptions before relying on inheritance.

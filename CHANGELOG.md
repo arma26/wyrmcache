@@ -12,6 +12,15 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 - GitHub Actions workflow to run `make test-all` on push and pull request.
 - Release documentation in `RELEASE.md`.
 
+## [0.3.0] - 2026-02-27
+
+### Changed
+- Adopt keyed job syntax for all job declarations.
+- Move `copy` and `move` into stateless core actions instead of plugins.
+- Add `git_shallow_clone` for tracked shallow working-tree syncs.
+- Strengthen file action safety checks for absolute destinations, root creation, and permission handling.
+- Expand runtime structure, subprocess abstraction, and documentation for the new job model.
+
 ## [0.1.0] - 2026-02-24
 
 ### Added

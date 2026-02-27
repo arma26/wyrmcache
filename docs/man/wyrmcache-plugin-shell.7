@@ -1,0 +1,48 @@
+.SH shell plugin
+Runs shell commands and stores stdout as versioned artifacts.
+.SS Required fields
+.IP \(bu 2
+\f[CR]plugin: shell\f[R]
+.IP \(bu 2
+\f[CR]command\f[R]
+.IP \(bu 2
+\f[CR]dest\f[R] (relative path)
+.SS Optional fields
+.IP \(bu 2
+\f[CR]version_command\f[R]: command used to compute remote version hash.
+.RS 2
+.IP \(bu 2
+If omitted, remote version may be \f[CR]None\f[R] and content comparison
+drives update behavior.
+.RE
+.IP \(bu 2
+\f[CR]env\f[R]: environment variables for subprocess.
+.IP \(bu 2
+\f[CR]cwd\f[R]: working directory for shell subprocesses.
+Absolute path, or relative to job \f[CR]output_dir\f[R].
+.SS Behavior
+.IP \(bu 2
+Executes \f[CR]version_command\f[R] (if set), hashes stdout as remote
+version.
+.IP \(bu 2
+Executes \f[CR]command\f[R], writes stdout bytes to output artifact.
+.IP \(bu 2
+Stderr and stdout are appended to job logs.
+.SS OTel
+.IP \(bu 2
+\f[CR]plugin.timing.version_command.*\f[R] when version command is used.
+.IP \(bu 2
+\f[CR]plugin.timing.command.*\f[R]
+.SS Edge cases
+.IP \(bu 2
+\f[CR]version_command\f[R] non\-zero exit fails the job.
+.IP \(bu 2
+\f[CR]command\f[R] non\-zero exit fails the job.
+.IP \(bu 2
+Absolute \f[CR]dest\f[R] is rejected.
+.SS Incompatible or conflicting options
+.IP \(bu 2
+\f[CR]dest\f[R] must be relative.
+.IP \(bu 2
+\f[CR]output: false\f[R] can be used for pure command execution, but
+then plugin list/fetch path is bypassed by core command\-only mode.

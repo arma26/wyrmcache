@@ -1,62 +1,72 @@
-.TH WYRMCACHE-CONFIG 5 "February 2026" "wyrmcache" "File Formats"
 .SH NAME
-wyrmcache-config \- YAML configuration format for wyrmcache
+wyrmcache\-config \- YAML configuration format for wyrmcache
 .SH SYNOPSIS
-\fBconfig.yaml\fR with required global keys and a \fBworkspaces\fR list.
+\f[I]config.yaml\f[R] with required global keys and a
+\f[CR]workspaces\f[R] list.
 .SH DESCRIPTION
-Wyrmcache reads one YAML config that defines global paths, environment defaults, and one or more workspaces containing jobs.
+Wyrmcache reads one YAML config that defines global paths, environment
+defaults, and one or more workspaces containing jobs.
 .SH REQUIRED GLOBAL KEYS
 .TP
-\fBworkspace_root\fR
+\f[CR]workspace_root\f[R]
 Final promoted output root.
 .TP
-\fBstate_dir\fR
+\f[CR]state_dir\f[R]
 Persistent state root.
 .TP
-\fBtemp_dir\fR
+\f[CR]temp_dir\f[R]
 Workspace staging root.
 .TP
-\fBworkspaces\fR
+\f[CR]workspaces\f[R]
 List of workspace mappings.
 .SH WORKSPACE KEYS
 .TP
-\fBname\fR
+\f[CR]name\f[R]
 Workspace identifier.
 .TP
-\fBenabled\fR
-Optional boolean. If false, workspace jobs are skipped and itemized.
+\f[CR]enabled\f[R]
+Optional boolean.
+If false, workspace jobs are skipped and itemized.
 .TP
-\fBenv\fR, \fBenv_file\fR
+\f[CR]env\f[R], \f[CR]env_file\f[R]
 Workspace environment values and optional dotenv file.
 .TP
-\fBfrequency\fR, \fBtimeout\fR, \fBkeep_failed_builds\fR
-Workspace-level defaults inherited by jobs where applicable.
+\f[CR]frequency\f[R], \f[CR]timeout\f[R], \f[CR]keep_failed_builds\f[R]
+Workspace\-level defaults inherited by jobs where applicable.
 .TP
-\fBjobs\fR
+\f[CR]jobs\f[R]
 List of job mappings.
 .SH JOB KEYS
 .TP
-\fBplugin\fR
-Job type (for example: curl, github_release, git, shell, copy, move).
+\f[CR]curl\f[R], \f[CR]github_release\f[R], \f[CR]git\f[R], \f[CR]git_shallow_clone\f[R], \f[CR]shell\f[R], \f[CR]copy\f[R], \f[CR]move\f[R], \f[CR]wget_crawler\f[R], \f[CR]html_index_wget_tar\f[R]
+Each job item is a single\-key mapping whose key is the job kind and
+whose value is the nested job config.
 .TP
-\fBenabled\fR, \fBoutput\fR
-Execution and output controls.
+\f[CR]name\f[R]
+Job identifier inside the nested job config.
 .TP
-\fBfrequency\fR, \fBtimeout\fR, \fBfailed_retry\fR
+\f[CR]enabled\f[R], \f[CR]output\f[R]
+Execution and output controls inside the nested job config.
+.TP
+\f[CR]frequency\f[R], \f[CR]timeout\f[R], \f[CR]failed_retry\f[R]
 Scheduling and retry behavior.
 .TP
-\fBdest\fR, \fBdest_dir\fR, \fBcwd\fR
-Output and execution path controls (plugin-dependent).
+\f[CR]dest\f[R], \f[CR]dest_dir\f[R], \f[CR]cwd\f[R]
+Output and execution path controls (plugin\-dependent).
+.TP
+\f[CR]create_dest_dir\f[R], \f[CR]file_mode\f[R], \f[CR]dir_mode\f[R]
+Core file action controls for \f[CR]copy\f[R] and \f[CR]move\f[R].
 .SH PRECEDENCE
 Default precedence is:
 .PP
-job > workspace > global > built-in default
+job > workspace > global > built\-in default
 .PP
 Environment precedence is:
 .PP
 job.env > workspace.env > workspace.env_file > global.env > process env
 .SH EXCEPTIONS
-Some values are not inherited normally. See \fBdocs/SCOPES.md\fR for exact exception behavior, including notifications, artifacts, disable_versioning, and runtime lock controls.
+Some values are not inherited normally.
+See \f[CR]docs/SCOPES.md\f[R] for exact exception behavior, including
+notifications, artifacts, disable_versioning, and runtime lock controls.
 .SH SEE ALSO
-.BR wyrmcache (1),
-.BR CONFIG.md
+\f[B]wyrmcache\f[R](1), \f[B]CONFIG.md\f[R]

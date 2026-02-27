@@ -1,0 +1,73 @@
+.SH wget_crawler plugin
+Runs \f[CR]wget\f[R] recursive crawl and stores crawl output/log as a
+versioned artifact.
+.SS Required fields
+.IP \(bu 2
+\f[CR]plugin: wget_crawler\f[R]
+.IP \(bu 2
+\f[CR]url\f[R]
+.SS Optional fields
+.IP \(bu 2
+\f[CR]dest\f[R]: destination log artifact path.
+Default: \f[CR]spider.log\f[R].
+.IP \(bu 2
+\f[CR]dest_dir\f[R]: optional relative prefix for \f[CR]dest\f[R].
+.IP \(bu 2
+\f[CR]wget_args\f[R] (or \f[CR]args\f[R]): string or list of extra wget
+arguments.
+.IP \(bu 2
+\f[CR]wget_log\f[R]: boolean.
+Default: \f[CR]true\f[R].
+.RS 2
+.IP \(bu 2
+Writes a sidecar wget log under output dir.
+.RE
+.IP \(bu 2
+\f[CR]ignore_wget_exit_codes\f[R]: boolean.
+Default: \f[CR]false\f[R].
+.RS 2
+.IP \(bu 2
+When true, non\-zero wget exit does not fail the job.
+.RE
+.IP \(bu 2
+\f[CR]env\f[R]: subprocess environment.
+.IP \(bu 2
+\f[CR]cwd\f[R]: working directory for wget subprocesses.
+Absolute path, or relative to job \f[CR]output_dir\f[R].
+.RS 2
+.IP \(bu 2
+Defaults to \f[CR]output_dir\f[R] when not set.
+.RE
+.SS Behavior
+.IP \(bu 2
+Executes wget with:
+.RS 2
+.IP \(bu 2
+\f[CR]\-\-no\-verbose\f[R]
+.IP \(bu 2
+target URL
+.IP \(bu 2
+optional extra args
+.RE
+.IP \(bu 2
+Uses command output hash as remote version.
+.IP \(bu 2
+Writes combined output (\f[CR]stdout + stderr\f[R]) to artifact.
+.SS OTel
+.IP \(bu 2
+\f[CR]plugin.timing.spider.*\f[R]
+.SS Edge cases
+.IP \(bu 2
+Absolute \f[CR]dest\f[R]/\f[CR]dest_dir\f[R] are rejected.
+.IP \(bu 2
+If \f[CR]wget_log\f[R] write fails and \f[CR]ignore_wget_exit_codes\f[R]
+is false, job fails.
+.IP \(bu 2
+\f[CR]ignore_wget_exit_codes=true\f[R] can hide partial crawls; use with
+care.
+.SS Incompatible or conflicting options
+.IP \(bu 2
+\f[CR]wget_log\f[R]/\f[CR]ignore_wget_exit_codes\f[R] should be
+booleans.
+.IP \(bu 2
+\f[CR]output: false\f[R] bypasses plugin transfer logic.

@@ -1,0 +1,69 @@
+.SH github_release plugin
+Downloads release assets from GitHub repository releases.
+.SS Required fields
+.IP \(bu 2
+\f[CR]plugin: github_release\f[R]
+.IP \(bu 2
+repository selection via one of:
+.RS 2
+.IP \(bu 2
+\f[CR]repo: owner/name\f[R]
+.IP \(bu 2
+\f[CR]owner: owner\f[R] + \f[CR]repo: name\f[R]
+.RE
+.SS Optional fields
+.IP \(bu 2
+\f[CR]dest_dir\f[R]: destination prefix for assets.
+Default: \f[CR].\f[R]
+.IP \(bu 2
+\f[CR]asset_regex\f[R]: regex string or list of regex strings; applied
+to asset name and relative path.
+.IP \(bu 2
+\f[CR]prerelease\f[R]: boolean.
+Default: \f[CR]false\f[R].
+.IP \(bu 2
+\f[CR]draft\f[R]: boolean.
+Default: \f[CR]false\f[R].
+.SS Endpoint behavior
+.IP \(bu 2
+If \f[CR]prerelease=false\f[R] and \f[CR]draft=false\f[R]:
+.RS 2
+.IP \(bu 2
+uses \f[CR]GET /repos/{repo}/releases/latest\f[R]
+.RE
+.IP \(bu 2
+Otherwise:
+.RS 2
+.IP \(bu 2
+uses \f[CR]GET /repos/{repo}/releases\f[R]
+.IP \(bu 2
+filters releases where \f[CR]prerelease\f[R] and \f[CR]draft\f[R]
+exactly match requested booleans
+.RE
+.SS Auth and rate limits
+.IP \(bu 2
+Uses \f[CR]GITHUB_TOKEN\f[R] when present
+(\f[CR]Authorization: Bearer ...\f[R]).
+.IP \(bu 2
+Uses ETag (\f[CR]If\-None\-Match\f[R]) to reduce unnecessary API
+payloads.
+.SS OTel
+.IP \(bu 2
+\f[CR]plugin.timing.api.*\f[R]
+.IP \(bu 2
+\f[CR]plugin.timing.download.*\f[R]
+.SS Edge cases
+.IP \(bu 2
+\f[CR]asset_regex\f[R] compile errors fail job setup.
+.IP \(bu 2
+No matching releases/assets results in no resources (not an error by
+itself).
+.IP \(bu 2
+404 from API is surfaced with repo\-specific guidance.
+.SS Incompatible or conflicting options
+.IP \(bu 2
+\f[CR]prerelease\f[R] and \f[CR]draft\f[R] must be booleans.
+.IP \(bu 2
+\f[CR]asset_regex\f[R] list entries must be strings.
+.IP \(bu 2
+\f[CR]output: false\f[R] bypasses plugin transfer logic.

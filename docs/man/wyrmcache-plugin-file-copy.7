@@ -1,0 +1,194 @@
+.SH copy core action
+Copies matched files from a local source directory into the destination
+tree.
+Unlike external plugins, \f[CR]copy\f[R] is a built\-in stateless
+side\-effect job.
+.SS Use cases
+.IP \(bu 2
+Copy docs from a checked\-out repo into a Dropbox\-synced folder.
+.IP \(bu 2
+Copy only selected artifact types using include/exclude globs.
+.IP \(bu 2
+Run safe preflight validation before any writes.
+.SS Required fields
+.IP \(bu 2
+\f[CR]copy:\f[R]
+.RS 2
+.IP \(bu 2
+Nested job config mapping.
+.RE
+.IP \(bu 2
+\f[CR]source_dir\f[R]: source directory to read files from.
+.RS 2
+.IP \(bu 2
+Absolute path is used directly.
+.IP \(bu 2
+Relative path is resolved from the job \f[CR]output_dir\f[R] (useful for
+chained jobs).
+.RE
+.IP \(bu 2
+\f[CR]cwd\f[R]: accepted for config consistency but not used by file
+copy operations.
+.SS Optional fields
+.IP \(bu 2
+\f[CR]include\f[R]: string or list of glob patterns.
+Default: \f[CR][\(dq**/*\(dq]\f[R].
+.IP \(bu 2
+\f[CR]exclude\f[R]: string or list of glob patterns.
+Default: \f[CR][]\f[R].
+.IP \(bu 2
+\f[CR]dest_dir\f[R]: destination prefix.
+Default: \f[CR]\(dq.\(dq\f[R].
+.RS 2
+.IP \(bu 2
+Relative value: resolved under \f[CR]output_dir\f[R].
+.IP \(bu 2
+Absolute value: writes directly to that absolute path.
+.RE
+.IP \(bu 2
+\f[CR]create_dest_dir\f[R]: boolean.
+Default: \f[CR]false\f[R].
+.RS 2
+.IP \(bu 2
+If true, creates the declared destination root when it is missing.
+.IP \(bu 2
+For absolute \f[CR]dest_dir\f[R], only that exact destination root may
+be created; its parent must already exist.
+.RE
+.IP \(bu 2
+\f[CR]file_mode\f[R]: optional octal string or integer mode for
+destination files, for example \f[CR]\(dq0644\(dq\f[R].
+.RS 2
+.IP \(bu 2
+Applied to files this job creates or overwrites.
+.RE
+.IP \(bu 2
+\f[CR]dir_mode\f[R]: optional octal string or integer mode for
+destination directories, for example \f[CR]\(dq0755\(dq\f[R].
+.RS 2
+.IP \(bu 2
+Applied when this job creates the destination root.
+.RE
+.IP \(bu 2
+\f[CR]dry_run\f[R]: boolean.
+Default: \f[CR]false\f[R].
+.RS 2
+.IP \(bu 2
+Validates and plans only.
+No files are written.
+.RE
+.IP \(bu 2
+\f[CR]protect_destination\f[R]: boolean.
+Default: \f[CR]true\f[R] (or \f[CR]false\f[R] if overwrite is enabled).
+.RS 2
+.IP \(bu 2
+If true, fails when destination file already exists.
+.RE
+.IP \(bu 2
+\f[CR]overwrite_destination\f[R]: boolean.
+Default: \f[CR]false\f[R].
+.IP \(bu 2
+\f[CR]overwrite\f[R]: alias for \f[CR]overwrite_destination\f[R].
+.IP \(bu 2
+\f[CR]sync_mode\f[R]: \f[CR]present\f[R] (default) or \f[CR]mirror\f[R].
+.IP \(bu 2
+\f[CR]mirror_delete\f[R]: boolean.
+Default: \f[CR]false\f[R].
+.RS 2
+.IP \(bu 2
+Required for mirror runs that need destination deletes.
+.RE
+.IP \(bu 2
+\f[CR]max_deletes\f[R]: optional non\-negative integer guard for mirror
+deletes.
+.IP \(bu 2
+\f[CR]link_policy\f[R]: \f[CR]reject\f[R] (default) or
+\f[CR]follow\f[R].
+.RS 2
+.IP \(bu 2
+\f[CR]allow_symlinks: true\f[R] remains supported and maps to
+\f[CR]link_policy: follow\f[R].
+.RE
+.IP \(bu 2
+\f[CR]transfer_mode\f[R]: \f[CR]copy\f[R] (default) or
+\f[CR]hardlink\f[R].
+.IP \(bu 2
+\f[CR]hardlink\f[R] is rejected for \f[CR]copy\f[R] (supported on
+\f[CR]move\f[R] only).
+.IP \(bu 2
+\f[CR]metadata_policy\f[R]: \f[CR]preserve\f[R] (default) or
+\f[CR]minimal\f[R].
+.IP \(bu 2
+\f[CR]use_rsync\f[R]: boolean.
+Default: \f[CR]true\f[R].
+.RS 2
+.IP \(bu 2
+Uses \f[CR]rsync\f[R] when available.
+.IP \(bu 2
+Falls back to \f[CR]cp\f[R], then Python copy.
+.RE
+.IP \(bu 2
+\f[CR]rsync_args\f[R]: string or list of extra rsync arguments when
+rsync is used.
+.SS Safety model
+Preflight checks run before transfer:
+.IP \(bu 2
+source dir exists, is a directory, and is readable/executable
+.IP \(bu 2
+each selected source exists, is a regular file, and is readable
+.IP \(bu 2
+destination parent path is writable/executable
+.IP \(bu 2
+destination overwrite policy is enforced
+.IP \(bu 2
+destination root creation is opt\-in and limited to the declared root
+only
+.IP \(bu 2
+file and directory mode values are validated before any writes
+.PP
+Writes use staged temp files and atomic finalize in core.
+.SS OTel
+Adds timing attributes under each download span:
+.IP \(bu 2
+\f[CR]plugin.timing.preflight.*\f[R]
+.IP \(bu 2
+\f[CR]plugin.timing.transfer.*\f[R]
+.SS Edge cases
+.IP \(bu 2
+If include globs match no files:
+.RS 2
+.IP \(bu 2
+no resources are processed (job reports no resources).
+.RE
+.IP \(bu 2
+Symlinks are ignored unless link policy follows symlinks.
+.IP \(bu 2
+Relative \f[CR]source_dir\f[R] is resolved from the job
+\f[CR]output_dir\f[R], not from process cwd.
+.IP \(bu 2
+\f[CR]sync_mode: mirror\f[R] only deletes files that are both under
+\f[CR]dest_dir\f[R] and match include/exclude scope.
+.RS 2
+.IP \(bu 2
+For absolute \f[CR]dest_dir\f[R], mirror deletes are scoped to that
+absolute destination tree.
+.RE
+.SS Incompatible or conflicting options
+.IP \(bu 2
+\f[CR]overwrite_destination: true\f[R] with
+\f[CR]protect_destination: true\f[R] is invalid.
+.IP \(bu 2
+\f[CR]sync_mode: mirror\f[R] with planned deletes requires
+\f[CR]mirror_delete: true\f[R].
+.IP \(bu 2
+\f[CR]max_deletes\f[R] aborts run if planned deletes exceed threshold.
+.IP \(bu 2
+\f[CR]transfer_mode: hardlink\f[R] is not allowed for \f[CR]copy\f[R].
+.IP \(bu 2
+\f[CR]output: false\f[R] is not useful with \f[CR]copy\f[R].
+.IP \(bu 2
+\f[CR]output: false\f[R] is for command\-only jobs and bypasses action
+processing.
+.IP \(bu 2
+\f[CR]dry_run: true\f[R] means no files are copied even when matches
+exist.

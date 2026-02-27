@@ -1,0 +1,70 @@
+.SH git plugin
+Mirrors a Git repository by default and supports optional shallow
+clones.
+.PP
+If you need an actual shallow working tree for downstream file
+operations, use \f[CR]git_shallow_clone\f[R] instead.
+.SS Required fields
+.IP \(bu 2
+\f[CR]plugin: git\f[R]
+.IP \(bu 2
+\f[CR]url\f[R]
+.IP \(bu 2
+\f[CR]dest\f[R] (relative path)
+.SS Optional fields
+.IP \(bu 2
+\f[CR]env\f[R]: environment variables for git subprocesses.
+.IP \(bu 2
+\f[CR]cwd\f[R]: working directory for git subprocesses.
+Absolute path, or relative to job \f[CR]output_dir\f[R].
+.IP \(bu 2
+\f[CR]shallow\f[R] (bool, default \f[CR]false\f[R]): enable shallow
+mode.
+.IP \(bu 2
+\f[CR]depth\f[R] (positive int): shallow depth.
+If set, shallow mode is enabled automatically.
+.SS Behavior
+.IP \(bu 2
+Computes remote version from \f[CR]git ls\-remote\f[R].
+.IP \(bu 2
+On first run:
+.RS 2
+.IP \(bu 2
+default mode: creates a mirror clone at destination
+(\f[CR]git clone \-\-mirror\f[R]).
+.IP \(bu 2
+shallow mode: creates a bare shallow clone
+(\f[CR]git clone \-\-bare \-\-depth <N> \-\-no\-single\-branch\f[R]).
+.RE
+.IP \(bu 2
+On later runs:
+.RS 2
+.IP \(bu 2
+default mode: runs \f[CR]git \-C <repo> remote update \-\-prune\f[R].
+.IP \(bu 2
+shallow mode: runs
+\f[CR]git \-C <repo> fetch \-\-prune \-\-tags \-\-force \-\-depth <N> origin\f[R].
+.RE
+.IP \(bu 2
+Writes \f[CR].mirror\-status\f[R] marker content used by core version
+tracking.
+.SS OTel
+.IP \(bu 2
+\f[CR]plugin.timing.ls_remote.*\f[R]
+.IP \(bu 2
+\f[CR]plugin.timing.clone.*\f[R] or \f[CR]plugin.timing.update.*\f[R]
+.SS Edge cases
+.IP \(bu 2
+Destination is required and must be relative.
+.IP \(bu 2
+If destination repo dir exists but is invalid/corrupt (missing HEAD),
+plugin removes and reclones.
+.IP \(bu 2
+Authentication and network errors bubble from git stderr.
+.IP \(bu 2
+\f[CR]depth\f[R] must be a positive integer when provided.
+.SS Incompatible or conflicting options
+.IP \(bu 2
+Absolute \f[CR]dest\f[R] is rejected.
+.IP \(bu 2
+\f[CR]output: false\f[R] bypasses plugin transfer logic.

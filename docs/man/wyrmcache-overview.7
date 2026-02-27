@@ -1,0 +1,269 @@
+.SH Wyrmcache
+Wyrmcache pulls files from the internet and keeps versioned, local
+snapshots so you can keep working when upstream links change, disappear,
+or rate\-limit.
+.SS Why this is useful
+.IP \(bu 2
+Keep offline copies of release assets and docs.
+.IP \(bu 2
+Keep multiple versions so rollback is easy.
+.IP \(bu 2
+Avoid repeated large downloads by importing existing files.
+.IP \(bu 2
+Run jobs on a schedule and only keep new versions when outputs actually
+change.
+.IP \(bu 2
+Mix external plugins with core side\-effect jobs.
+.SS External Plugins At A Glance
+.IP \(bu 2
+\f[CR]curl\f[R]: fetch files from direct URLs with change detection.
+.IP \(bu 2
+\f[CR]github_release\f[R]: mirror release assets from GitHub repos.
+.IP \(bu 2
+\f[CR]git\f[R]: clone/pull repositories for offline source snapshots.
+.IP \(bu 2
+\f[CR]git_shallow_clone\f[R]: keep a shallow working tree updated for
+downstream file copy/move jobs.
+.IP \(bu 2
+\f[CR]shell\f[R]: run commands and version their output as artifacts.
+.IP \(bu 2
+\f[CR]wget_crawler\f[R]: recursively mirror web content for offline
+browsing.
+.IP \(bu 2
+\f[CR]html_index_wget_tar\f[R]: pick newest matching index entry,
+download, and package selected outputs.
+.SS Core Actions At A Glance
+.IP \(bu 2
+\f[CR]copy\f[R]: stateless copy of matched files from a local source
+tree into a destination tree.
+.IP \(bu 2
+\f[CR]move\f[R]: stateless move of matched files with atomic destination
+finalize and source cleanup.
+.SS 2\-minute quick start (wheel)
+.IP "1." 3
+Create and activate a virtual environment.
+.IP
+.EX
+uv venv
+source .venv/bin/activate
+.EE
+.IP "2." 3
+Install from a wheel.
+.IP
+.EX
+uv pip install dist/wyrmcache\-*.whl
+.EE
+.PP
+Or install the latest release wheel directly:
+.IP
+.EX
+mise run install\-wheel
+.EE
+.IP "3." 3
+Create \f[CR]quickstart.yaml\f[R].
+.IP
+.EX
+cat > quickstart.yaml <<\(aqYAML\(aq
+workspace_root: ./downloads
+state_dir: ./.state
+temp_dir: ./.state/tmp
+workspaces:
+  \- name: quickstart
+    jobs:
+      \- shell:
+          name: now
+          command: \(dqdate \-u\(dq
+          version_command: \(dqdate \-u +%s\(dq
+          dest: quickstart/now.txt
+YAML
+.EE
+.PP
+Shortcut:
+.IP
+.EX
+mise run quickstart\-config
+.EE
+.IP "4." 3
+Run it.
+.IP
+.EX
+python \-m src \-\-config quickstart.yaml
+.EE
+.IP "5." 3
+Confirm files were created.
+.IP
+.EX
+ls \-R downloads/quickstart
+.EE
+.IP "6." 3
+Verify local manpages installed from wheel.
+.IP
+.EX
+wyrmcache \-\-man
+wyrmcache \-\-man\-config
+.EE
+.SS Manpages (if you have never used \f[CR]man\f[R])
+.IP "1." 3
+Open a page:
+.IP
+.EX
+man wyrmcache
+man 5 wyrmcache\-config
+man 7 wyrmcache\-plugins
+.EE
+.IP "2." 3
+Navigate:
+.IP \(bu 2
+Press \f[CR]Space\f[R] for next page.
+.IP \(bu 2
+Press \f[CR]b\f[R] for previous page.
+.IP \(bu 2
+Press \f[CR]/\f[R] then a word to search.
+.IP \(bu 2
+Press \f[CR]n\f[R] for next search match.
+.IP \(bu 2
+Press \f[CR]q\f[R] to quit.
+.IP "3." 3
+Find pages by keyword:
+.IP
+.EX
+man \-k wyrmcache
+.EE
+.SS What you get after first run
+.IP \(bu 2
+A promoted epoch directory under
+\f[CR]downloads/quickstart/<epoch>/\f[R].
+.IP \(bu 2
+A versioned artifact at \f[CR]quickstart/now.txt\f[R] inside that epoch.
+.IP \(bu 2
+Workspace state in \f[CR].state/quickstart/state.json\f[R].
+.SS Common next commands
+.IP
+.EX
+\f[I]# Run with debug logs printed for failed jobs\f[R]
+python \-m src \-\-config quickstart.yaml \-\-debug\-job\-logs on\-error
+
+\f[I]# Validate config\f[R]
+python \-m src.config_check quickstart.yaml
+
+\f[I]# Seed a workspace from local files (useful for large files / API limits)\f[R]
+python \-m src \-\-config quickstart.yaml \-\-import\-assets quickstart ./seed\-assets
+.EE
+.SS Practical workflow: git docs to Dropbox
+Use a \f[CR]git_shallow_clone\f[R] job to maintain an updated working
+tree, then \f[CR]copy\f[R] with include/exclude globs to copy only
+documentation files into your Dropbox\-backed workspace path.
+\f[CR]copy\f[R] and \f[CR]move\f[R] are safety\-first: they preflight
+source/destination access, protect existing destination files by
+default, and use \f[CR]rsync\f[R] when available with
+\f[CR]cp\f[R]/Python fallback.
+.PP
+Example config (triggered by upstream repo changes, shallow checkout,
+copy docs to Dropbox):
+.IP
+.EX
+workspace_root\f[B]:\f[R] \(dq${HOME}/Dropbox/wyrmcache\(dq
+state_dir\f[B]:\f[R] \(dq${HOME}/.state/wyrmcache\(dq
+temp_dir\f[B]:\f[R] \(dq${HOME}/.state/wyrmcache/tmp\(dq
+
+workspaces\f[B]:\f[R]
+  \f[B]\-\f[R] name\f[B]:\f[R] repo\-docs\-sync
+    trigger\f[B]:\f[R]
+      \f[B]\-\f[R] git\f[B]:\f[R]
+          name\f[B]:\f[R] upstream\-check
+          url\f[B]:\f[R] \(dqhttps://github.com/OWNER/REPO.git\(dq
+          dest\f[B]:\f[R] \(dqtrigger/repo.git\(dq
+          shallow\f[B]:\f[R] true
+          depth\f[B]:\f[R] 1
+    jobs\f[B]:\f[R]
+      \f[B]\-\f[R] git_shallow_clone\f[B]:\f[R]
+          name\f[B]:\f[R] checkout\-docs
+          url\f[B]:\f[R] \(dqhttps://github.com/OWNER/REPO.git\(dq
+          ref\f[B]:\f[R] \(dqmain\(dq
+          depth\f[B]:\f[R] 1
+          dest\f[B]:\f[R] \(dqrepo\-worktree\(dq
+      \f[B]\-\f[R] copy\f[B]:\f[R]
+          name\f[B]:\f[R] copy\-docs\-to\-dropbox
+          source_dir\f[B]:\f[R] \(dqrepo\-worktree\(dq
+          include\f[B]:\f[R]
+            \f[B]\-\f[R] \(dqdocs/**\(dq
+            \f[B]\-\f[R] \(dqREADME.md\(dq
+          exclude\f[B]:\f[R]
+            \f[B]\-\f[R] \(dq**/.git/**\(dq
+          dest_dir\f[B]:\f[R] \(dq${HOME}/Dropbox/wyrmcache\(dq
+          overwrite_destination\f[B]:\f[R] true
+          protect_destination\f[B]:\f[R] false
+.EE
+.PP
+Run:
+.IP
+.EX
+python \-m src \-\-config your\-config.yaml
+.EE
+.PP
+Key file plugin options: \- \f[CR]dry_run: true\f[R] validates and
+reports without writing.
+\- \f[CR]protect_destination: true\f[R] (default) refuses overwriting
+existing files.
+\- \f[CR]overwrite_destination: true\f[R] allows atomic replacement of
+destination files.
+\- \f[CR]sync_mode: mirror\f[R] enables destination reconciliation; pair
+with \f[CR]mirror_delete: true\f[R].
+\- \f[CR]max_deletes\f[R] guards mirror delete volume.
+\- \f[CR]link_policy: reject|follow\f[R] controls source symlink
+handling.
+\- \f[CR]transfer_mode: copy|hardlink\f[R] controls transfer semantics
+(\f[CR]hardlink\f[R] on \f[CR]move\f[R] only).
+\- \f[CR]metadata_policy: preserve|minimal\f[R] controls metadata copy
+behavior.
+.SS Developer quick start (clone + test)
+.IP "1." 3
+Clone and enter the repo.
+.IP
+.EX
+git clone <repo\-url>
+cd wyrmcache
+.EE
+.IP "2." 3
+Install dependencies.
+.IP
+.EX
+UV_CACHE_DIR=./.uv\-cache uv sync
+.EE
+.IP "3." 3
+Run tests.
+.IP
+.EX
+UV_CACHE_DIR=./.uv\-cache uv run python \-m unittest discover \-s test
+.EE
+.IP "4." 3
+Run the app.
+.IP
+.EX
+UV_CACHE_DIR=./.uv\-cache uv run python \-m src \-\-config quickstart.yaml
+.EE
+.SS OpenTelemetry (ready after wheel install)
+.IP
+.EX
+UV_CACHE_DIR=./.uv\-cache uv run opentelemetry\-instrument python \-m src \-\-config quickstart.yaml
+.EE
+.PP
+Full setup and env vars: docs/OTEL.md
+.SS Where to go deeper
+.IP \(bu 2
+Full config reference: CONFIG.md
+.IP \(bu 2
+Config scope rules and exceptions: docs/SCOPES.md
+.IP \(bu 2
+Plugin docs index: docs/plugins/README.md
+.IP \(bu 2
+Additional runnable examples: \f[CR]test/configs/\f[R]
+.IP \(bu 2
+Release + CI workflows: \f[CR].github/workflows/\f[R]
+.SS Manpage sources
+.IP \(bu 2
+Canonical manpage sources are Markdown files in
+\f[CR]docs/man/*.md\f[R].
+.IP \(bu 2
+Release generation writes \f[CR]docs/man/wyrmcache.1\f[R] and
+\f[CR]docs/man/wyrmcache\-config.5\f[R] from those Markdown files.

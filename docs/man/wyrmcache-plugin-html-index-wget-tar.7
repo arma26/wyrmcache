@@ -1,0 +1,76 @@
+.SH html_index_wget_tar plugin
+Parses an HTML directory index, selects newest matching directory,
+downloads with wget, and packs selected files into a tar artifact.
+.SS Required fields
+.IP \(bu 2
+\f[CR]plugin: html_index_wget_tar\f[R]
+.IP \(bu 2
+\f[CR]url\f[R]: HTML index URL
+.SS Optional fields
+.IP \(bu 2
+\f[CR]dest\f[R]: tar artifact path (relative).
+Default: \f[CR]<job\-name>.tar\f[R].
+.IP \(bu 2
+\f[CR]dir_glob\f[R]: directory name pattern to match.
+Default: \f[CR]*\f[R].
+.IP \(bu 2
+\f[CR]artifact_globs\f[R]: string or list of globs for downloaded files
+to include.
+.IP \(bu 2
+\f[CR]index_html_file\f[R]: local HTML snapshot file path (bypasses
+network index fetch).
+.IP \(bu 2
+\f[CR]user_agent\f[R]: custom user agent.
+.IP \(bu 2
+\f[CR]resolve_ip\f[R]: optional IP override for URL host.
+.IP \(bu 2
+\f[CR]curl_args\f[R]: extra args for index fetch curl fallback.
+.IP \(bu 2
+\f[CR]wget_args\f[R]: extra args for wget download.
+.IP \(bu 2
+\f[CR]env\f[R]: subprocess environment.
+.IP \(bu 2
+\f[CR]cwd\f[R]: working directory for curl/wget subprocesses.
+Absolute path, or relative to job \f[CR]output_dir\f[R].
+.SS Behavior
+.IP \(bu 2
+Fetches index links from:
+.RS 2
+.IP \(bu 2
+\f[CR]index_html_file\f[R] if provided, else
+.IP \(bu 2
+HTTP request, with curl fallback for some 403 scenarios.
+.RE
+.IP \(bu 2
+Chooses newest matching directory by parsed modified date/version\-like
+keys.
+.IP \(bu 2
+Recursively downloads selected directory with wget into temp staging.
+.IP \(bu 2
+Filters staged files by \f[CR]artifact_globs\f[R] (if set), excluding
+wget index files.
+.IP \(bu 2
+Writes tar archive artifact from selected files.
+.SS OTel
+.IP \(bu 2
+\f[CR]plugin.timing.index_fetch.*\f[R]
+.IP \(bu 2
+\f[CR]plugin.timing.wget.*\f[R]
+.IP \(bu 2
+\f[CR]plugin.timing.tar.*\f[R]
+.SS Edge cases
+.IP \(bu 2
+No directory matches \f[CR]dir_glob\f[R] \-> error.
+.IP \(bu 2
+No artifact files after download/filter \-> error.
+.IP \(bu 2
+Absolute \f[CR]dest\f[R] is rejected.
+.IP \(bu 2
+If \f[CR]resolve_ip\f[R] is set, plugin rewrites target URL netloc and
+injects host header.
+.SS Incompatible or conflicting options
+.IP \(bu 2
+\f[CR]artifact_globs\f[R], \f[CR]curl_args\f[R], \f[CR]wget_args\f[R]
+must be string or list forms expected by parser.
+.IP \(bu 2
+\f[CR]output: false\f[R] bypasses plugin transfer logic.

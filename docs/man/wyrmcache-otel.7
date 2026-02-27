@@ -1,0 +1,85 @@
+.SH OpenTelemetry Guide
+This guide covers enabling and running Wyrmcache with OpenTelemetry
+(OTel).
+.SS 1) Install optional dependencies
+OTel libraries are optional and excluded from default installs.
+.IP
+.EX
+uv sync \-\-extra otel
+.EE
+.PP
+Default install remains minimal:
+.IP
+.EX
+uv sync
+.EE
+.SS 2) Enable OTel in config
+Set top\-level \f[CR]otel\f[R] in your config file:
+.IP
+.EX
+otel\f[B]:\f[R]
+  enabled\f[B]:\f[R] true
+  service_name\f[B]:\f[R] wyrmcache
+  instrument_logging\f[B]:\f[R] true
+.EE
+.PP
+Fields:
+.IP \(bu 2
+\f[CR]enabled\f[R] (default \f[CR]false\f[R]): toggles OTel setup.
+.IP \(bu 2
+\f[CR]service_name\f[R] (optional): used as \f[CR]OTEL_SERVICE_NAME\f[R]
+if not already set in env.
+.IP \(bu 2
+\f[CR]instrument_logging\f[R] (default \f[CR]true\f[R]): enables Python
+logging auto\-instrumentation when available.
+.SS 3) Set exporter environment variables
+Example \f[CR].env.local\f[R] (Honeycomb US):
+.IP
+.EX
+export OTEL_SERVICE_NAME=\(dqyour\-service\-name\(dq
+export OTEL_TRACES_EXPORTER=\(dqotlp\(dq
+export OTEL_LOGS_EXPORTER=\(dqotlp\(dq
+export OTEL_EXPORTER_OTLP_PROTOCOL=\(dqhttp/protobuf\(dq
+export OTEL_EXPORTER_OTLP_ENDPOINT=\(dqhttps://api.honeycomb.io:443\(dq \f[I]# US instance\f[R]
+export OTEL_EXPORTER_OTLP_HEADERS=\(dqx\-honeycomb\-team=<your\-api\-key>\(dq
+export OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED=true
+.EE
+.PP
+Load it before running:
+.IP
+.EX
+source .env.local
+.EE
+.SS 4) Run with the OTel launcher
+Use \f[CR]opentelemetry\-instrument\f[R] for instrumented runs:
+.IP
+.EX
+UV_CACHE_DIR=./.uv\-cache uv run opentelemetry\-instrument python \-m src \-\-config config.yaml
+.EE
+.PP
+Example with debug logs:
+.IP
+.EX
+UV_CACHE_DIR=./.uv\-cache uv run opentelemetry\-instrument python \-m src \-\-config ../config/00\-workspace.yaml \-\-debug\-job\-logs on\-error 2>&1
+.EE
+.SS 5) What spans are emitted
+When enabled, Wyrmcache emits internal spans for:
+.IP \(bu 2
+\f[CR]wyrmcache.run\f[R]
+.IP \(bu 2
+\f[CR]wyrmcache.workspace\f[R]
+.IP \(bu 2
+\f[CR]wyrmcache.job\f[R]
+.PP
+Common attributes include workspace/job names, update counts, and exit
+codes.
+.SS Troubleshooting
+.IP \(bu 2
+If OTel is enabled but core OTel deps are missing, Wyrmcache warns and
+continues without instrumentation.
+.IP \(bu 2
+If logging instrumentation deps are missing, Wyrmcache warns and
+continues with tracing enabled.
+.IP \(bu 2
+If \f[CR]uv run\f[R] hits cache permission issues, set
+\f[CR]UV_CACHE_DIR=./.uv\-cache\f[R].
