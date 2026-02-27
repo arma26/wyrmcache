@@ -54,11 +54,11 @@ def main(argv: List[str] | None = None) -> int:
 
     exit_code = app_main(["--config", args.config])
 
-    downloads_dir = os.path.join(
+    workspace_dir = os.path.join(
         config.get("workspace_root", "downloads"),
         workspace.get("name", "workspace"),
-        "downloads",
     )
+    downloads_dir = _latest_workspace_epoch_dir(workspace_dir)
     dest_path = _resolve_dest_path(
         {**workspace, "downloads_dir": downloads_dir}, job
     )
@@ -116,6 +116,19 @@ def _remove_empty_parents(path: str, stop_at: str) -> None:
         if current == stop_at:
             break
         current = os.path.dirname(current)
+
+
+def _latest_workspace_epoch_dir(workspace_dir: str) -> str:
+    if not os.path.isdir(workspace_dir):
+        return workspace_dir
+    epochs = [
+        name for name in os.listdir(workspace_dir)
+        if name.isdigit() and os.path.isdir(os.path.join(workspace_dir, name))
+    ]
+    if not epochs:
+        return workspace_dir
+    latest = str(max(int(name) for name in epochs))
+    return os.path.join(workspace_dir, latest)
 
 
 if __name__ == "__main__":
