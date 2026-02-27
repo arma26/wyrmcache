@@ -53,8 +53,8 @@ class TestHtmlIndexWgetTarPlugin(LoggedTestCase):
 
         commands = []
 
-        def _run(cmd, capture_output, text, check, env):
-            _ = capture_output, text, check, env
+        def _run(cmd, capture_output, text, check, env, **kwargs):
+            _ = capture_output, text, check, env, kwargs
             commands.append(cmd)
             if cmd[:2] == ["curl", "-fsSL"]:
                 self.assertIn("--connect-timeout", cmd)
@@ -102,8 +102,8 @@ class TestHtmlIndexWgetTarPlugin(LoggedTestCase):
         def _urlopen(req, timeout=30):
             raise RuntimeError("urlopen should not run when resolve_ip is set")
 
-        def _run(cmd, capture_output, text, check, env):
-            _ = capture_output, text, check, env
+        def _run(cmd, capture_output, text, check, env, **kwargs):
+            _ = capture_output, text, check, env, kwargs
             commands.append(cmd)
             if cmd[:2] == ["curl", "-fsSL"]:
                 self.assertIn("--resolve", cmd)
@@ -152,8 +152,8 @@ class TestHtmlIndexWgetTarPlugin(LoggedTestCase):
 
         commands = []
 
-        def _run(cmd, capture_output, text, check, env):
-            _ = capture_output, text, check, env
+        def _run(cmd, capture_output, text, check, env, **kwargs):
+            _ = capture_output, text, check, env, kwargs
             commands.append(cmd)
             out_dir = cmd[cmd.index("-P") + 1]
             os.makedirs(os.path.join(out_dir, "pkg"), exist_ok=True)
@@ -194,8 +194,8 @@ class TestHtmlIndexWgetTarPlugin(LoggedTestCase):
 
         calls = {"index": 0, "download": 0}
 
-        def _run(cmd, capture_output, text, check, env):
-            _ = capture_output, text, check, env
+        def _run(cmd, capture_output, text, check, env, **kwargs):
+            _ = capture_output, text, check, env, kwargs
             if cmd[:2] == ["curl", "-fsSL"]:
                 calls["index"] += 1
                 return mock.Mock(returncode=0, stdout=index_html, stderr="")
@@ -240,8 +240,8 @@ class TestHtmlIndexWgetTarPlugin(LoggedTestCase):
 
         commands = []
 
-        def _run(cmd, capture_output, text, check, env):
-            _ = capture_output, text, check, env
+        def _run(cmd, capture_output, text, check, env, **kwargs):
+            _ = capture_output, text, check, env, kwargs
             commands.append(cmd)
             out_dir = cmd[cmd.index("-P") + 1]
             os.makedirs(os.path.join(out_dir, "release"), exist_ok=True)
@@ -287,8 +287,8 @@ class TestHtmlIndexWgetTarPlugin(LoggedTestCase):
 
         commands = []
 
-        def _run(cmd, capture_output, text, check, env):
-            _ = capture_output, text, check, env
+        def _run(cmd, capture_output, text, check, env, **kwargs):
+            _ = capture_output, text, check, env, kwargs
             commands.append(cmd)
             out_dir = cmd[cmd.index("-P") + 1]
             os.makedirs(os.path.join(out_dir, "pkg"), exist_ok=True)

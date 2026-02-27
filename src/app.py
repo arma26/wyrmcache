@@ -18,7 +18,13 @@ from .notifications import (
     build_notification_sender,
     normalize_named_notifications,
 )
-from .otel import init_otel, mark_span_error, normalize_otel_config, start_span
+from .otel import (
+    init_otel,
+    mark_span_error,
+    normalize_otel_config,
+    run_span_ids,
+    start_span,
+)
 from .plugins import register_plugins
 
 
@@ -273,6 +279,47 @@ def _validate_job_config(config: Dict[str, Any]) -> None:
         raise ValueError("Job enabled must be a boolean when provided")
     if "output" in config and not isinstance(config.get("output"), bool):
         raise ValueError("Job output must be a boolean when provided")
+    if "cwd" in config and not isinstance(config.get("cwd"), str):
+        raise ValueError("Job cwd must be a string when provided")
+    for field in (
+        "dry_run",
+        "overwrite_destination",
+        "overwrite",
+        "protect_destination",
+        "allow_symlinks",
+        "mirror_delete",
+        "use_rsync",
+        "shallow",
+    ):
+        if field in config and not isinstance(config.get(field), bool):
+            raise ValueError(f"Job {field} must be a boolean when provided")
+    for field in ("link_policy", "transfer_mode", "metadata_policy", "sync_mode"):
+        if field in config and not isinstance(config.get(field), str):
+            raise ValueError(f"Job {field} must be a string when provided")
+    if "max_deletes" in config:
+        value = config.get("max_deletes")
+        if isinstance(value, bool):
+            raise ValueError("Job max_deletes must be a non-negative integer when provided")
+        try:
+            normalized = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Job max_deletes must be a non-negative integer when provided") from exc
+        if normalized < 0:
+            raise ValueError("Job max_deletes must be a non-negative integer when provided")
+    if "rsync_args" in config:
+        value = config.get("rsync_args")
+        if not isinstance(value, (str, list)):
+            raise ValueError("Job rsync_args must be a string or list when provided")
+    if "depth" in config:
+        value = config.get("depth")
+        if isinstance(value, bool):
+            raise ValueError("Job depth must be a positive integer when provided")
+        try:
+            normalized = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Job depth must be a positive integer when provided") from exc
+        if normalized <= 0:
+            raise ValueError("Job depth must be a positive integer when provided")
     if "frequency_on_failure" in config:
         raise ValueError(
             "Job frequency_on_failure has been removed; use failed_retry instead"
@@ -547,6 +594,7 @@ def main(argv: list[str] | None = None) -> int:
     tracer = init_otel(config.get("otel", {}))
 
     exit_code = 0
+    run_ids: tuple[str, str] | None = None
     with start_span(
         tracer,
         "wyrmcache.run",
@@ -568,6 +616,10 @@ def main(argv: list[str] | None = None) -> int:
                 exit_code = code
         if run_span is not None:
             run_span.set_attribute("run.exit_code", exit_code)
+            run_ids = run_span_ids(run_span)
+    if run_ids is not None:
+        trace_id, _ = run_ids
+        print(f"Trace ID: {trace_id}")
     return exit_code
 
 

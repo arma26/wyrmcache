@@ -48,6 +48,8 @@ def init_otel(config: Dict[str, Any]) -> Any | None:
     if service_name:
         os.environ.setdefault("OTEL_SERVICE_NAME", service_name)
     os.environ.setdefault("OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED", "true")
+    for warning in _otel_runtime_warnings():
+        print(f"OTel configuration warning: {warning}", file=sys.stderr)
 
     try:
         trace = importlib.import_module("opentelemetry.trace")
@@ -60,13 +62,21 @@ def init_otel(config: Dict[str, Any]) -> Any | None:
         )
         return None
 
-    if hasattr(distro, "configure_opentelemetry"):
-        distro.configure_opentelemetry()
-    elif hasattr(distro, "OpenTelemetryDistro"):
-        distro.OpenTelemetryDistro().configure()
-    else:
+    try:
+        if hasattr(distro, "configure_opentelemetry"):
+            distro.configure_opentelemetry()
+        elif hasattr(distro, "OpenTelemetryDistro"):
+            distro.OpenTelemetryDistro().configure()
+        else:
+            print(
+                "OTel enabled but distro setup API was not found. "
+                "Continuing without instrumentation.",
+                file=sys.stderr,
+            )
+            return None
+    except Exception as exc:
         print(
-            "OTel enabled but distro setup API was not found. "
+            f"OTel enabled but initialization failed: {exc}. "
             "Continuing without instrumentation.",
             file=sys.stderr,
         )
@@ -124,3 +134,50 @@ def _coerce_bool(value: Any, field_name: str) -> bool:
         if lowered in {"0", "false", "no", "off"}:
             return False
     raise ValueError(f"Config {field_name} must be a boolean when provided")
+
+
+def run_span_ids(span: Any) -> tuple[str, str] | None:
+    return _span_ids(span)
+
+
+def _span_ids(span: Any) -> tuple[str, str] | None:
+    if span is None or not hasattr(span, "get_span_context"):
+        return None
+    try:
+        span_ctx = span.get_span_context()
+        if span_ctx is None:
+            return None
+        trace_id = getattr(span_ctx, "trace_id", 0)
+        span_id = getattr(span_ctx, "span_id", 0)
+        if not trace_id or not span_id:
+            return None
+        return (f"{trace_id:032x}", f"{span_id:016x}")
+    except Exception:
+        return None
+
+
+def _otel_runtime_warnings() -> list[str]:
+    warnings: list[str] = []
+    exporter_raw = os.environ.get("OTEL_TRACES_EXPORTER", "").strip().lower()
+    exporters = {item.strip() for item in exporter_raw.split(",") if item.strip()}
+    if not exporters or exporters == {"none"}:
+        warnings.append(
+            "OTEL_TRACES_EXPORTER is not set to a usable exporter; traces may be dropped."
+        )
+    if "otlp" in exporters:
+        endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip()
+        if not endpoint:
+            warnings.append(
+                "OTEL_TRACES_EXPORTER includes otlp but OTEL_EXPORTER_OTLP_ENDPOINT is missing."
+            )
+        elif not (endpoint.startswith("http://") or endpoint.startswith("https://")):
+            warnings.append(
+                "OTEL_EXPORTER_OTLP_ENDPOINT should start with http:// or https://."
+            )
+        if "honeycomb.io" in endpoint:
+            headers = os.environ.get("OTEL_EXPORTER_OTLP_HEADERS", "").lower()
+            if "x-honeycomb-team=" not in headers:
+                warnings.append(
+                    "Honeycomb OTLP endpoint configured but OTEL_EXPORTER_OTLP_HEADERS is missing x-honeycomb-team."
+                )
+    return warnings

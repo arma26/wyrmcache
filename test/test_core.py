@@ -330,6 +330,31 @@ class TestStateStore(LoggedTestCase):
             self.assertIn("echo pre", calls)
             self.assertIn("echo post", calls)
 
+    def test_run_job_pre_post_commands_use_cwd(self):
+        class StaticPlugin(Plugin):
+            name = "static"
+
+            def list_resources(self, job, local_state):
+                return ResourceListing(resources=[])
+
+        plugin = StaticPlugin()
+        job = {
+            "plugin": "static",
+            "pre_command": "echo pre",
+            "post_command": "echo post",
+            "cwd": "work",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            output_dir = os.path.join(tmp, "downloads", "static")
+            job["output_dir"] = output_dir
+            with mock.patch("subprocess.run") as mocked:
+                mocked.return_value = mock.Mock(returncode=0, stdout="ok", stderr="")
+                run_job(plugin, job, state, os.path.join(tmp, "downloads"))
+            cwd_values = [call.kwargs.get("cwd") for call in mocked.call_args_list]
+            expected = os.path.abspath(os.path.join(output_dir, "work"))
+            self.assertIn(expected, cwd_values)
+
     def test_run_job_output_false_executes_command_without_assets(self):
         class StaticPlugin(Plugin):
             name = "static"

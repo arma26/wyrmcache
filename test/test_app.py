@@ -2,6 +2,7 @@ import io
 import os
 import tempfile
 import unittest
+from contextlib import nullcontext
 from unittest import mock
 
 from src.app import _print_job_logs, load_config_file, normalize_config
@@ -333,6 +334,84 @@ class TestLoadConfigFile(LoggedTestCase):
             with self.assertRaises(ValueError):
                 load_config_file(config_path)
 
+    def test_load_config_rejects_invalid_job_dry_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: file-copy\n"
+                    "        plugin: file_copy\n"
+                    "        source_dir: ./source\n"
+                    "        dry_run: maybe\n"
+                ),
+            )
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
+
+    def test_load_config_rejects_invalid_job_cwd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: shell-job\n"
+                    "        plugin: shell\n"
+                    "        command: \"date -u\"\n"
+                    "        dest: shell/out.txt\n"
+                    "        cwd: 123\n"
+                ),
+            )
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
+
+    def test_load_config_rejects_invalid_job_max_deletes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: file-copy\n"
+                    "        plugin: file_copy\n"
+                    "        source_dir: ./source\n"
+                    "        max_deletes: true\n"
+                ),
+            )
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
+
+    def test_load_config_rejects_invalid_job_shallow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: git-job\n"
+                    "        plugin: git\n"
+                    "        url: https://example.com/repo.git\n"
+                    "        dest: repos/example.git\n"
+                    "        shallow: maybe\n"
+                ),
+            )
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
+
+    def test_load_config_rejects_invalid_job_depth(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: git-job\n"
+                    "        plugin: git\n"
+                    "        url: https://example.com/repo.git\n"
+                    "        dest: repos/example.git\n"
+                    "        depth: 0\n"
+                ),
+            )
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
+
     def test_load_config_rejects_frequency_on_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             config_path = _write_config_file(
@@ -452,6 +531,29 @@ class TestConfigFile(LoggedTestCase):
             self.assertIn("downloaded=0", out)
             self.assertIn("skipped=2", out)
             self.assertIn("errors=0", out)
+
+    def test_main_prints_trace_ids_when_available(self):
+        class FakeSpan:
+            def set_attribute(self, key, value):  # noqa: ANN001, ANN201
+                return None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(tmp)
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("src.app.init_otel", return_value=object()), mock.patch(
+                "src.app.start_span", return_value=nullcontext(FakeSpan())
+            ), mock.patch(
+                "src.app.run_span_ids",
+                return_value=("trace-abc", "span-def"),
+            ), mock.patch("src.app._run_workspace", return_value=0), mock.patch(
+                "sys.stdout",
+                stdout,
+            ), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(["--config", config_path])
+
+            self.assertEqual(exit_code, 0)
+            self.assertIn("Trace ID: trace-abc", stdout.getvalue())
 
     def test_disabled_job_skips_without_plugin(self):
         with tempfile.TemporaryDirectory() as tmp:

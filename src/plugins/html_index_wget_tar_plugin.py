@@ -15,7 +15,14 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Tuple
 
-from ..core import Plugin, RemoteResource, ResourceListing, _append_log, _log_subprocess_command
+from ..core import (
+    Plugin,
+    RemoteResource,
+    ResourceListing,
+    _append_log,
+    _log_subprocess_command,
+    resolve_job_cwd,
+)
 
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -45,6 +52,7 @@ class HtmlIndexWgetTarPlugin(Plugin):
         resolve_host = _resolve_host(index_url)
         curl_args = _normalize_command_args(job.get("curl_args"), "curl_args")
         wget_args = _normalize_command_args(job.get("wget_args"), "wget_args")
+        job_cwd = resolve_job_cwd(job)
 
         links, index_timing = _fetch_links(
             index_url,
@@ -56,6 +64,7 @@ class HtmlIndexWgetTarPlugin(Plugin):
             resolve_host,
             resolve_ip,
             curl_args,
+            job_cwd,
         )
         selected_name, selected_url = _select_newest_dir(links, index_url, dir_glob)
         if not selected_name:
@@ -87,6 +96,7 @@ class HtmlIndexWgetTarPlugin(Plugin):
                         "resolve_host": resolve_host,
                         "resolve_ip": resolve_ip,
                         "wget_args": wget_args,
+                        "cwd": job_cwd,
                         "otel_timings": {"index_fetch": index_timing} if index_timing else {},
                     },
                 )
@@ -103,6 +113,7 @@ class HtmlIndexWgetTarPlugin(Plugin):
         resolve_host = resource.meta.get("resolve_host")
         resolve_ip = resource.meta.get("resolve_ip")
         wget_args = list(resource.meta.get("wget_args") or [])
+        cwd = resource.meta.get("cwd")
 
         staging_root = tempfile.mkdtemp(prefix=".html-index-wget-")
         try:
@@ -117,6 +128,7 @@ class HtmlIndexWgetTarPlugin(Plugin):
                 resolve_host,
                 resolve_ip,
                 wget_args,
+                cwd,
             )
             files = _collect_files(staging_root, artifact_globs)
             if not files:
@@ -176,6 +188,7 @@ def _fetch_links(
     resolve_host: Optional[str] = None,
     resolve_ip: Optional[str] = None,
     curl_args: Optional[List[str]] = None,
+    cwd: Optional[str] = None,
 ) -> tuple[List[IndexLink], Optional[Dict[str, float | int]]]:
     started = time.perf_counter()
     if index_html_file:
@@ -191,6 +204,7 @@ def _fetch_links(
             resolve_host,
             resolve_ip,
             curl_args or [],
+            cwd,
         )
         return _parse_links(body), curl_timing
     else:
@@ -213,6 +227,7 @@ def _fetch_links(
                 resolve_host,
                 resolve_ip,
                 curl_args or [],
+                cwd,
             )
             return _parse_links(body), curl_timing
         return _parse_links(body), timing
@@ -334,6 +349,7 @@ def _fetch_index_with_curl(
     resolve_host: Optional[str] = None,
     resolve_ip: Optional[str] = None,
     curl_args: Optional[List[str]] = None,
+    cwd: Optional[str] = None,
 ) -> tuple[str, Dict[str, float | int]]:
     cmd = ["curl", "-fsSL", "-A", user_agent]
     if curl_args:
@@ -350,6 +366,7 @@ def _fetch_index_with_curl(
         text=True,
         check=False,
         env=_subprocess_env(env),
+        cwd=cwd,
     )
     elapsed = time.perf_counter() - started
     _append_log(stdout_log_path, result.stdout)
@@ -377,6 +394,7 @@ def _wget_directory(
     resolve_host: Optional[str],
     resolve_ip: Optional[str],
     wget_args: List[str],
+    cwd: Optional[str],
 ) -> Dict[str, float | int]:
     wget_bin = _resolve_wget_binary()
     cmd = [
@@ -412,6 +430,7 @@ def _wget_directory(
         text=True,
         check=False,
         env=_subprocess_env(env),
+        cwd=cwd,
     )
     elapsed = time.perf_counter() - started
     _append_log(stdout_log_path, result.stdout)

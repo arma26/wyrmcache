@@ -12,6 +12,7 @@ from ..core import (
     ensure_dir,
     _append_log,
     _log_subprocess_command,
+    resolve_job_cwd,
 )
 
 
@@ -88,7 +89,7 @@ def _run_spider(url: str, job: Dict[str, Any]) -> tuple[bytes, Dict[str, float |
     cmd.extend(extra_args)
     cmd.append(url)
 
-    cwd = job.get("output_dir")
+    cwd = resolve_job_cwd(job, default_cwd=job.get("output_dir"))
     _log_subprocess_command(job.get("stdout_log_path"), cmd, shell=False)
     started = time.perf_counter()
     result = subprocess.run(

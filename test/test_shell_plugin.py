@@ -97,6 +97,30 @@ class TestShellPlugin(LoggedTestCase):
             self.assertTrue(first.updated)
             self.assertTrue(second.updated)
 
+    def test_shell_plugin_passes_cwd_to_subprocess(self):
+        plugin = ShellPlugin()
+        job = {
+            "plugin": "shell",
+            "command": "echo data",
+            "version_command": "echo data",
+            "dest": "output.txt",
+            "cwd": "repo",
+            "output_dir": "/tmp/workspace",
+        }
+        seen_cwds = []
+
+        def _run(cmd, shell, capture_output, **kwargs):
+            seen_cwds.append(kwargs.get("cwd"))
+            return mock.Mock(returncode=0, stdout=b"payload", stderr=b"")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("subprocess.run", side_effect=_run):
+                run_job(plugin, job, state, downloads)
+        expected = os.path.abspath("/tmp/workspace/repo")
+        self.assertIn(expected, seen_cwds)
+
 
 if __name__ == "__main__":
     unittest.main()

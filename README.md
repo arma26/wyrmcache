@@ -13,6 +13,8 @@ Wyrmcache pulls files from the internet and keeps versioned, local snapshots so 
 ## Plugins at a glance
 
 - `curl`: fetch files from direct URLs with change detection.
+- `file_copy`: copy matched files from a local source tree into workspace outputs.
+- `file_move`: move matched files from a local source tree (copy + atomic source cleanup).
 - `github_release`: mirror release assets from GitHub repos.
 - `git`: clone/pull repositories for offline source snapshots.
 - `shell`: run commands and version their output as artifacts.
@@ -96,6 +98,24 @@ python -m src.config_check quickstart.yaml
 python -m src --config quickstart.yaml --import-assets quickstart ./seed-assets
 ```
 
+## Practical workflow: git docs to Dropbox
+
+Use a `git` job to mirror docs upstream, then `file_copy` with include/exclude globs
+to copy only documentation files into your Dropbox-backed workspace path.
+`file_copy` and `file_move` are safety-first: they preflight source/destination access,
+protect existing destination files by default, and use `rsync` when available with
+`cp`/Python fallback.
+
+Key file plugin options:
+- `dry_run: true` validates and reports without writing.
+- `protect_destination: true` (default) refuses overwriting existing files.
+- `overwrite_destination: true` allows atomic replacement of destination files.
+- `sync_mode: mirror` enables destination reconciliation; pair with `mirror_delete: true`.
+- `max_deletes` guards mirror delete volume.
+- `link_policy: reject|follow` controls source symlink handling.
+- `transfer_mode: copy|hardlink` controls transfer semantics (`hardlink` on `file_move` only).
+- `metadata_policy: preserve|minimal` controls metadata copy behavior.
+
 ## Developer quick start (clone + test)
 
 1. Clone and enter the repo.
@@ -134,5 +154,6 @@ Full setup and env vars: [docs/OTEL.md](docs/OTEL.md)
 ## Where to go deeper
 
 - Full config reference: [CONFIG.md](CONFIG.md)
+- Plugin docs index: [docs/plugins/README.md](docs/plugins/README.md)
 - Additional runnable examples: `test/configs/`
 - Release + CI workflows: `.github/workflows/`

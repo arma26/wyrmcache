@@ -178,6 +178,7 @@ workspaces:
         protected_versions: []
         use_epoch_dirs: true
         output_dir: downloads/example-job
+        cwd: repo # optional; absolute path or relative to output_dir for command-executing plugins and hook commands
         dest_dir: example-job
         frequency: hour
         failed_retry: 1
@@ -281,6 +282,7 @@ Each notification handler supports:
     plugin: curl
     url: https://example.com/file.txt
     dest: example/file.txt # optional, defaults to URL basename
+    cwd: repo # optional; absolute path, or relative to output_dir
     dest_dir: curl-job # optional, prepends to dest
     timeout: 300 # optional; number means seconds, frequency syntax also supported ("minute", "2.5 days"); set null or 0 to disable timeout
     log_timing: true # optional, default false; logs curl timing breakdown and adds curl timing attributes to OTel download spans
@@ -302,6 +304,7 @@ Each notification handler supports:
     plugin: shell
     command: "date -u +%s"
     version_command: "date -u +%s" # optional, defaults to command output hash
+    cwd: repo # optional; absolute path, or relative to output_dir
     dest: shell/epoch.txt # required
     dest_dir: shell-job # optional, prepends to dest
 
@@ -309,6 +312,7 @@ Each notification handler supports:
   - name: spider-job
     plugin: wget_crawler
     url: https://example.com
+    cwd: repo # optional; absolute path, or relative to output_dir (defaults to output_dir)
     dest: spider/log.txt # optional, defaults to spider.log
     dest_dir: spider # optional, prepends to dest
     ignore_wget_exit_codes: false
@@ -320,6 +324,7 @@ Each notification handler supports:
   - name: html-index-job
     plugin: html_index_wget_tar
     url: "https://download.blender.org/release/"
+    cwd: repo # optional; absolute path, or relative to output_dir
     dir_glob: "Blender*"
     # optional: local html snapshot to avoid live index fetch
     index_html_file: "/path/to/index.html"
@@ -342,5 +347,58 @@ Each notification handler supports:
   - name: git-job
     plugin: git
     url: https://example.com/repo.git
+    cwd: repo # optional; absolute path, or relative to output_dir
     dest: repos/example.git
+    shallow: true # optional; default false
+    depth: 1 # optional; positive integer, enables shallow mode
+
+  # file_copy plugin
+  - name: copy-docs
+    plugin: file_copy
+    source_dir: ./repo/docs
+    include:
+      - "**/*.md"
+    exclude:
+      - "private/**"
+    dest_dir: dropbox/docs
+    dry_run: false
+    sync_mode: present # or mirror
+    mirror_delete: false # required for mirror deletes
+    max_deletes: 100
+    protect_destination: true
+    overwrite_destination: false
+    link_policy: reject # or follow
+    transfer_mode: copy
+    metadata_policy: preserve # or minimal
+    use_rsync: true
+    rsync_args: "--inplace --checksum"
+
+  # file_move plugin
+  - name: move-artifacts
+    plugin: file_move
+    source_dir: ./staging/artifacts
+    include: "*.zip"
+    dest_dir: dropbox/releases
+    dry_run: false
+    sync_mode: mirror
+    mirror_delete: true
+    max_deletes: 50
+    protect_destination: true
+    overwrite_destination: false
+    link_policy: reject
+    transfer_mode: hardlink # supported for file_move
+    metadata_policy: preserve
+    use_rsync: true
 ```
+
+Detailed plugin docs:
+
+- index: `docs/plugins/README.md`
+- curl: `docs/plugins/curl.md`
+- git: `docs/plugins/git.md`
+- github_release: `docs/plugins/github_release.md`
+- shell: `docs/plugins/shell.md`
+- wget_crawler: `docs/plugins/wget_crawler.md`
+- html_index_wget_tar: `docs/plugins/html_index_wget_tar.md`
+- file_copy: `docs/plugins/file_copy.md`
+- file_move: `docs/plugins/file_move.md`

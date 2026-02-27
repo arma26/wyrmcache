@@ -37,6 +37,21 @@ class Plugin:
     def format_error(self, exc: Exception) -> str:
         return str(exc)
 
+    def after_finalize(
+        self,
+        resource: "RemoteResource",
+        updated: bool,
+        final_path: Optional[str],
+    ) -> None:
+        return
+
+    def after_job(
+        self,
+        job: Dict[str, Any],
+        plugin_state: Dict[str, Any],
+    ) -> None:
+        return
+
 
 @dataclass
 class RemoteResource:
@@ -101,7 +116,10 @@ def ensure_dir(path: str) -> None:
     os.makedirs(path, exist_ok=True)
 
 
-def atomic_replace(temp_path: str, final_path: str) -> None:
+def atomic_replace(temp_path: str, final_path: str, overwrite: bool = False) -> None:
+    if overwrite:
+        _atomic_replace_overwrite(temp_path, final_path)
+        return
     if os.path.exists(final_path):
         os.remove(temp_path)
         raise FileExistsError(f"Destination exists: {final_path}")
@@ -124,6 +142,34 @@ def atomic_replace(temp_path: str, final_path: str) -> None:
         os.remove(temp_path)
         raise RuntimeError(f"Failed to move {temp_path} to {final_path}: {exc}") from exc
     os.remove(temp_path)
+
+
+def _atomic_replace_overwrite(temp_path: str, final_path: str) -> None:
+    try:
+        os.replace(temp_path, final_path)
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            _safe_unlink(temp_path)
+            raise RuntimeError(f"Failed to replace {final_path}: {exc}") from exc
+    parent = os.path.dirname(final_path) or "."
+    handle, bridge_path = tempfile.mkstemp(prefix=".replace-", dir=parent)
+    os.close(handle)
+    try:
+        shutil.copy2(temp_path, bridge_path)
+        os.replace(bridge_path, final_path)
+    except OSError as exc:
+        _safe_unlink(bridge_path)
+        _safe_unlink(temp_path)
+        raise RuntimeError(f"Failed to replace {final_path}: {exc}") from exc
+    _safe_unlink(temp_path)
+
+
+def _safe_unlink(path: str) -> None:
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        return
 
 
 def download_to_temp(path: str, temp_root: Optional[str], job_name: str) -> str:
@@ -238,6 +284,7 @@ def finalize_download(
     base_relative_path: Optional[str],
     allow_multiple_prunes: bool = False,
     protected_versions: Optional[List[int]] = None,
+    overwrite_existing: bool = False,
 ) -> Tuple[bool, Optional[str]]:
     final_path = dest_path
     if keep_versions:
@@ -253,7 +300,7 @@ def finalize_download(
             return False, None
 
     try:
-        atomic_replace(temp_path, final_path)
+        atomic_replace(temp_path, final_path, overwrite=overwrite_existing)
     except FileExistsError:
         return False, final_path
 
@@ -412,6 +459,7 @@ def resolve_job_config(job: Dict[str, Any], downloads_dir: str) -> Dict[str, Any
 def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_dir: str) -> PluginResult:
     """Execute a job using the plugin workflow and update state."""
     job_config = resolve_job_config(job, downloads_dir)
+    command_cwd = resolve_job_cwd(job_config)
     job_env = job_config.get("env")
     plugin_state = state.get_plugin_state(plugin.name)
     versions = dict(plugin_state.get("versions", {}))
@@ -430,6 +478,7 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
         job_config.get("stdout_log_path"),
         job_config.get("stderr_log_path"),
         job_env,
+        command_cwd,
     )
     if job_config.get("output", True) is False:
         command = job_config.get("command")
@@ -441,6 +490,7 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
             job_config.get("stdout_log_path"),
             job_config.get("stderr_log_path"),
             job_env,
+            command_cwd,
         )
         _update_job_run_status(plugin_state, job_config, job_frequency, "ok")
         _run_command(
@@ -449,6 +499,7 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
             job_config.get("stdout_log_path"),
             job_config.get("stderr_log_path"),
             job_env,
+            command_cwd,
         )
         _cleanup_temp_root(
             job_config.get("temp_root"),
@@ -519,6 +570,7 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
                     job_config.get("stdout_log_path"),
                     job_config.get("stderr_log_path"),
                     job_env,
+                    command_cwd,
                 ):
                     os.remove(temp_path)
                     if download_span is not None:
@@ -536,6 +588,7 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
                     relpath,
                     allow_multiple_prunes=job_config.get("allow_multiple_prunes", False),
                     protected_versions=job_config.get("protected_versions"),
+                    overwrite_existing=job_config.get("overwrite_destination", False),
                 )
                 if updated_flag:
                     updated += 1
@@ -564,6 +617,8 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
 
                 if resource.remote_version is not None:
                     versions[resource.key] = resource.remote_version
+                plugin.after_finalize(resource, updated_flag, final_path)
+                _set_plugin_timing_attributes(download_span, resource.meta.get("otel_timings"))
                 if download_span is not None:
                     download_span.set_attribute("download.updated", updated_flag)
                     download_span.set_attribute("download.skipped", not updated_flag)
@@ -583,11 +638,13 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
         job_config.get("stdout_log_path"),
         job_config.get("stderr_log_path"),
         job_env,
+        command_cwd,
     )
     _cleanup_temp_root(
         job_config.get("temp_root"),
         job_config.get("name", job_config.get("plugin", "job")),
     )
+    plugin.after_job(job_config, plugin_state)
     if updated:
         if skipped:
             return PluginResult(
@@ -699,6 +756,7 @@ def _run_command(
     stdout_log_path: Optional[str] = None,
     stderr_log_path: Optional[str] = None,
     env: Optional[Dict[str, str]] = None,
+    cwd: Optional[str] = None,
 ) -> None:
     """Run a shell command and raise if it fails."""
     if not command:
@@ -711,6 +769,7 @@ def _run_command(
         text=True,
         check=False,
         env=env,
+        cwd=cwd,
     )
     _append_log(stdout_log_path, result.stdout)
     _append_log(stderr_log_path, result.stderr)
@@ -745,6 +804,7 @@ def _version_override_says_same(
     stdout_log_path: Optional[str] = None,
     stderr_log_path: Optional[str] = None,
     env: Optional[Dict[str, str]] = None,
+    cwd: Optional[str] = None,
 ) -> bool:
     """Return True when the override command treats local/remote as the same."""
     if not command:
@@ -770,6 +830,7 @@ def _version_override_says_same(
         capture_output=True,
         text=True,
         check=False,
+        cwd=cwd,
     )
     _append_log(stdout_log_path, result.stdout)
     _append_log(stderr_log_path, result.stderr)
@@ -858,3 +919,23 @@ def job_key_for_config(job_config: Dict[str, Any]) -> str:
     """Return a stable key for job frequency tracking."""
     name = job_config.get("name", job_config.get("plugin", "job"))
     return f"{job_config.get('plugin', 'job')}:{name}"
+
+
+def resolve_job_cwd(
+    job_config: Dict[str, Any],
+    default_cwd: Optional[str] = None,
+) -> Optional[str]:
+    raw_value = job_config.get("cwd")
+    if raw_value is None:
+        return default_cwd
+    if not isinstance(raw_value, str):
+        raise ValueError("cwd must be a string when provided")
+    text = raw_value.strip()
+    if not text:
+        return default_cwd
+    if os.path.isabs(text):
+        return text
+    output_dir = job_config.get("output_dir")
+    if output_dir:
+        return os.path.abspath(os.path.join(output_dir, text))
+    return os.path.abspath(text)

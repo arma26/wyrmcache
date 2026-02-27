@@ -161,3 +161,61 @@ class TestOtel(LoggedTestCase):
         self.assertEqual(span.error, err)
         self.assertEqual(span.status.code, "ERROR")
         self.assertEqual(span.status.description, "boom")
+
+    def test_init_otel_warns_on_otlp_without_endpoint(self):
+        configure_called = {"value": False}
+        real_import_module = otel.importlib.import_module
+
+        fake_trace = types.ModuleType("opentelemetry.trace")
+        fake_trace.get_tracer = lambda name: f"tracer:{name}"  # noqa: E731
+
+        fake_distro = types.ModuleType("opentelemetry.distro")
+
+        def configure_opentelemetry() -> None:
+            configure_called["value"] = True
+
+        fake_distro.configure_opentelemetry = configure_opentelemetry
+
+        def fake_import_module(name: str):
+            if name == "opentelemetry.trace":
+                return fake_trace
+            if name == "opentelemetry.distro":
+                return fake_distro
+            if name == "opentelemetry.instrumentation.logging":
+                raise ImportError("missing logging")
+            return real_import_module(name)
+
+        with mock.patch("builtins.print") as mock_print:
+            with mock.patch("src.otel.importlib.import_module", side_effect=fake_import_module):
+                with mock.patch.dict(
+                    os.environ,
+                    {"OTEL_TRACES_EXPORTER": "otlp"},
+                    clear=True,
+                ):
+                    tracer = otel.init_otel({"enabled": True, "instrument_logging": False})
+        self.assertEqual(tracer, "tracer:wyrmcache.app")
+        self.assertTrue(configure_called["value"])
+        self.assertTrue(
+            any(
+                "OTEL_EXPORTER_OTLP_ENDPOINT is missing" in str(call)
+                for call in mock_print.call_args_list
+            )
+        )
+
+    def test_run_span_ids_formats_trace_and_span(self):
+        class FakeSpanContext:
+            trace_id = int("1234", 16)
+            span_id = int("abcd", 16)
+
+        class FakeSpan:
+            def get_span_context(self):
+                return FakeSpanContext()
+
+        span_ids = otel.run_span_ids(FakeSpan())
+        self.assertEqual(
+            span_ids,
+            (
+                "00000000000000000000000000001234",
+                "000000000000abcd",
+            ),
+        )

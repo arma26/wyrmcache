@@ -628,6 +628,9 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "apprise" },
+    { name = "opentelemetry-distro" },
+    { name = "opentelemetry-exporter-otlp" },
+    { name = "opentelemetry-instrumentation" },
     { name = "opentelemetry-instrumentation-logging" },
     { name = "pyyaml" },
 ]
@@ -642,8 +645,11 @@ otel = [
 [package.metadata]
 requires-dist = [
     { name = "apprise", specifier = ">=1.8.0" },
+    { name = "opentelemetry-distro", specifier = ">=0.49b0" },
     { name = "opentelemetry-distro", marker = "extra == 'otel'", specifier = ">=0.49b0" },
+    { name = "opentelemetry-exporter-otlp", specifier = ">=1.28.0" },
     { name = "opentelemetry-exporter-otlp", marker = "extra == 'otel'", specifier = ">=1.28.0" },
+    { name = "opentelemetry-instrumentation", specifier = ">=0.49b0" },
     { name = "opentelemetry-instrumentation", marker = "extra == 'otel'", specifier = ">=0.49b0" },
     { name = "opentelemetry-instrumentation-logging", specifier = ">=0.60b1" },
     { name = "pyyaml", specifier = ">=6.0" },

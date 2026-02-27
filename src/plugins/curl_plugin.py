@@ -12,6 +12,7 @@ from ..core import (
     _append_log,
     _frequency_seconds,
     _log_subprocess_command,
+    resolve_job_cwd,
 )
 
 CURL_TIMING_TEMPLATE = (
@@ -47,6 +48,7 @@ class CurlPlugin(Plugin):
         versions = local_state.get("versions", {})
         local_version = versions.get(resource_key)
         job_env = job.get("env")
+        job_cwd = resolve_job_cwd(job)
         user_agent = str(job.get("user_agent") or "wyrmcache")
         curl_args = _normalize_curl_args(job.get("curl_args"))
         timeout = _normalize_timeout(job.get("timeout", job.get("timeout_seconds", 300)))
@@ -60,6 +62,7 @@ class CurlPlugin(Plugin):
             timeout,
             log_timing,
             job.get("stdout_log_path"),
+            job_cwd,
         )
 
         resource = RemoteResource(
@@ -73,6 +76,7 @@ class CurlPlugin(Plugin):
                 "user_agent": user_agent,
                 "curl_args": curl_args,
                 "timeout": timeout,
+                "cwd": job_cwd,
                 "log_timing": log_timing,
                 "otel_timings": {"head": head_timing} if head_timing else {},
                 "stdout_log_path": job.get("stdout_log_path"),
@@ -98,6 +102,7 @@ class CurlPlugin(Plugin):
                 check=False,
                 env=resource.meta.get("env"),
                 timeout=timeout,
+                cwd=resource.meta.get("cwd"),
             )
         except subprocess.TimeoutExpired as exc:
             if timeout is None:
@@ -150,6 +155,7 @@ def _fetch_remote_version(
     timeout: Optional[float],
     log_timing: bool,
     stdout_log_path: Optional[str],
+    cwd: Optional[str],
 ) -> tuple[Optional[str], Optional[Dict[str, float | int | str]]]:
     headers_path = _temp_headers_path()
     try:
@@ -172,6 +178,7 @@ def _fetch_remote_version(
                 check=False,
                 env=env,
                 timeout=timeout,
+                cwd=cwd,
             )
         except subprocess.TimeoutExpired as exc:
             if timeout is None:
