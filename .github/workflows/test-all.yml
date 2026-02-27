@@ -57,7 +57,9 @@ jobs:
 
       - name: Run tests against installed wheel
         run: |
-          cp -R test /tmp/wyrmcache-wheel-tests
+          rm -rf /tmp/wyrmcache-wheel-tests
+          mkdir -p /tmp/wyrmcache-wheel-tests
+          cp -R test /tmp/wyrmcache-wheel-tests/test
           . .wheel-venv/bin/activate
           cd /tmp/wyrmcache-wheel-tests
           modules=$(find test -maxdepth 1 -name 'test_*.py' -type f -print \
