@@ -10,15 +10,12 @@ from src.app import main as app_main
 
 def _resolve_dest_path(config: Dict[str, Any], job: Dict[str, Any]) -> str:
     downloads_dir = config.get("downloads_dir", "downloads")
-    name = job.get("name", job.get("plugin", "job"))
     dest = job.get("dest")
     if not dest:
         dest = "repo.git"
     if os.path.isabs(dest):
         return dest
-    output_dir = job.get("output_dir")
-    root = output_dir or os.path.join(downloads_dir, name)
-    return os.path.join(root, dest)
+    return _find_path(downloads_dir, dest)
 
 
 def main(argv: List[str] | None = None) -> int:
@@ -103,6 +100,23 @@ def _remove_git_dir(path: str) -> None:
         os.rmdir(path)
     except OSError:
         return
+
+
+def _find_path(root: str, suffix: str) -> str:
+    direct = os.path.join(root, suffix)
+    if os.path.exists(direct):
+        return direct
+    target = os.path.basename(suffix)
+    for dirpath, dirnames, filenames in os.walk(root):
+        for dirname in dirnames:
+            candidate = os.path.join(dirpath, dirname)
+            if dirname == target and candidate.endswith(suffix):
+                return candidate
+        for filename in filenames:
+            candidate = os.path.join(dirpath, filename)
+            if filename == target and candidate.endswith(suffix):
+                return candidate
+    return direct
 
 
 def _remove_empty_parents(path: str, stop_at: str) -> None:

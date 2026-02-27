@@ -11,33 +11,13 @@ from src.app import main as app_main
 
 def _resolve_dest_path(config: Dict[str, Any], job: Dict[str, Any]) -> str:
     downloads_dir = config.get("downloads_dir", "downloads")
-    name = job.get("name", job.get("plugin", "job"))
     dest = job.get("dest")
     if not dest:
         path = urlparse(job["url"]).path
         dest = os.path.basename(path) or "download"
     if os.path.isabs(dest):
         return dest
-    output_dir = _resolve_output_dir(job, downloads_dir, name)
-    root = output_dir or os.path.join(downloads_dir, name)
-    return _find_download(root, dest)
-
-
-def _resolve_output_dir(job: Dict[str, Any], downloads_dir: str, name: str) -> str:
-    output_dir = job.get("output_dir")
-    if output_dir:
-        return output_dir
-    keep_versions = job.get("keep_versions")
-    if keep_versions:
-        return os.path.join(downloads_dir, name)
-    job_dir = os.path.join(downloads_dir, name)
-    if not os.path.isdir(job_dir):
-        return job_dir
-    version_dirs = [int(entry) for entry in os.listdir(job_dir) if entry.isdigit()]
-    if not version_dirs:
-        return job_dir
-    latest = max(version_dirs)
-    return os.path.join(job_dir, str(latest))
+    return _find_download(downloads_dir, dest)
 
 
 def _find_download(root: str, suffix: str) -> str:
