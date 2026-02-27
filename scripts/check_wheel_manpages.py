@@ -32,13 +32,11 @@ def main() -> int:
 
 
 def _match(pattern: str, value: str) -> bool:
-    # Minimal glob match for the leading wheel root directory.
+    # Match required relative install paths anywhere inside the wheel archive,
+    # including wheel data roots like "<dist>.data/data/".
     if pattern.startswith("wyrmcache-*/"):
         suffix = pattern[len("wyrmcache-*/") :]
-        parts = value.split("/", 1)
-        if len(parts) != 2:
-            return False
-        return parts[1] == suffix and parts[0].startswith("wyrmcache-")
+        return value == suffix or value.endswith("/" + suffix)
     return value == pattern
 
 
