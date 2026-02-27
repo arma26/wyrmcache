@@ -133,6 +133,7 @@ Workspace settings:
 ```yaml
 workspaces:
   - name: ember-lark
+    enabled: true # optional, defaults to true; set false to skip the workspace
     env:
       REGION: west
     artifacts:
@@ -185,6 +186,37 @@ execution and logs but no downloaded/versioned artifact output.
 
 `failed_retry` is a non-negative integer. It retries a failed job immediately in
 the same run (`failed_retry: 1` means one retry after the first failure).
+
+`frequency` controls the minimum time between successful job attempts. If the
+job ran more recently than the configured interval, the job is skipped for that run.
+You can use either just a unit (`day`) or a numeric + unit (`2 days`, `2.5 days`).
+
+Frequency values:
+
+- `minute` (`min`, `mins`, `minutes`)
+- `hour` (`hours`)
+- `day` (`days`)
+- `week` (`weeks`)
+- `month` (`months`) - treated as 30 days
+- `year` (`years`) - treated as 365 days
+
+Notes:
+
+- Frequency is checked per job key (job name + plugin context).
+- `failed_retry` happens within the same run and does not bypass `frequency` on later runs.
+- If a run is skipped by frequency, no plugin fetch/download work is performed.
+
+Example:
+
+```yaml
+jobs:
+  - name: quick-check
+    plugin: shell
+    command: "curl -fsS https://example.com/healthz"
+    dest: checks/healthz.txt
+    frequency: minute
+    failed_retry: 2
+```
 
 ## Notifications
 
@@ -249,7 +281,9 @@ Each notification handler supports:
     plugin: github_release
     repo: owner/repo # or use owner + repo fields below
     owner: owner # optional when repo is just the repo name
-    asset_regex: '\.zip$' # optional, filter asset names
+    prerelease: false # optional; if true, uses /releases endpoint and filters prereleases
+    draft: false # optional; if true, uses /releases endpoint and filters drafts
+    asset_regex: '\.zip$' # optional, filter assets (regex string or list of regex strings)
     dest_dir: releases/owner-repo # optional, defaults to workspace root (.)
 
   # shell plugin

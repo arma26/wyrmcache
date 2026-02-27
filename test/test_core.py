@@ -557,6 +557,78 @@ class TestStateStore(LoggedTestCase):
                 "error",
             )
 
+    def test_run_job_frequency_accepts_numeric_days(self):
+        """Supports numeric frequency strings like '2 days'."""
+        class StaticPlugin(Plugin):
+            name = "static"
+
+            def list_resources(self, job, local_state):
+                return ResourceListing(
+                    resources=[
+                        RemoteResource(
+                            key="res",
+                            relative_path="file.txt",
+                            remote_version="v2",
+                            local_version="v1",
+                        )
+                    ]
+                )
+
+            def fetch(self, resource, temp_path):
+                with open(temp_path, "w", encoding="utf-8") as handle:
+                    handle.write("data")
+
+        plugin = StaticPlugin()
+        job = {"plugin": "static", "frequency": "2 days"}
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            plugin_state = state.get_plugin_state("static")
+            plugin_state.setdefault("last_run", {})["static:static"] = 1000
+            with mock.patch("time.time", return_value=1000 + (60 * 60 * 24)):
+                skipped = run_job(plugin, job, state, os.path.join(tmp, "downloads"))
+            with mock.patch("time.time", return_value=1000 + (60 * 60 * 24 * 2) + 1):
+                ran = run_job(plugin, job, state, os.path.join(tmp, "downloads"))
+
+        self.assertFalse(skipped.updated)
+        self.assertEqual(skipped.skipped, 1)
+        self.assertTrue(ran.updated)
+
+    def test_run_job_frequency_accepts_decimal_days(self):
+        """Supports decimal frequency strings like '2.5 days'."""
+        class StaticPlugin(Plugin):
+            name = "static"
+
+            def list_resources(self, job, local_state):
+                return ResourceListing(
+                    resources=[
+                        RemoteResource(
+                            key="res",
+                            relative_path="file.txt",
+                            remote_version="v2",
+                            local_version="v1",
+                        )
+                    ]
+                )
+
+            def fetch(self, resource, temp_path):
+                with open(temp_path, "w", encoding="utf-8") as handle:
+                    handle.write("data")
+
+        plugin = StaticPlugin()
+        job = {"plugin": "static", "frequency": "2.5 days"}
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            plugin_state = state.get_plugin_state("static")
+            plugin_state.setdefault("last_run", {})["static:static"] = 1000
+            with mock.patch("time.time", return_value=1000 + int(2.4 * 60 * 60 * 24)):
+                skipped = run_job(plugin, job, state, os.path.join(tmp, "downloads"))
+            with mock.patch("time.time", return_value=1000 + int(2.5 * 60 * 60 * 24) + 1):
+                ran = run_job(plugin, job, state, os.path.join(tmp, "downloads"))
+
+        self.assertFalse(skipped.updated)
+        self.assertEqual(skipped.skipped, 1)
+        self.assertTrue(ran.updated)
+
     def test_prune_versions_moves_to_graveyard(self):
         """Moves a single pruned version into the trash directory."""
         with tempfile.TemporaryDirectory() as tmp:

@@ -15,10 +15,10 @@ class GitHubReleasePlugin(Plugin):
         self, job: Dict[str, Any], local_state: Dict[str, Any]
     ) -> ResourceListing:
         repo = _normalize_repo(job)
+        include_prerelease, include_draft = _normalize_release_flags(job)
 
         dest_dir = job.get("dest_dir") or "."
-        asset_regex = job.get("asset_regex")
-        asset_pattern = re.compile(asset_regex) if asset_regex else None
+        asset_patterns = _normalize_asset_patterns(job.get("asset_regex"))
         stdout_log_path = job.get("stdout_log_path")
         stderr_log_path = job.get("stderr_log_path")
         _append_log(
@@ -26,7 +26,8 @@ class GitHubReleasePlugin(Plugin):
             (
                 "github_release config: "
                 f"repo={repo} owner={job.get('owner')} "
-                f"dest_dir={dest_dir} asset_regex={asset_regex or '(none)'}"
+                f"dest_dir={dest_dir} asset_regex={job.get('asset_regex') or '(none)'} "
+                f"prerelease={include_prerelease} draft={include_draft}"
             ),
         )
 
@@ -36,6 +37,8 @@ class GitHubReleasePlugin(Plugin):
         release = _fetch_latest_release(
             repo,
             etag,
+            include_prerelease=include_prerelease,
+            include_draft=include_draft,
             stdout_log_path=stdout_log_path,
             stderr_log_path=stderr_log_path,
         )
@@ -50,12 +53,15 @@ class GitHubReleasePlugin(Plugin):
             name = asset.get("name")
             if not name:
                 continue
-            if asset_pattern and not asset_pattern.search(name):
-                continue
 
             updated_at = asset.get("updated_at")
             url = asset.get("browser_download_url")
             if not url:
+                continue
+            relative_path = os.path.join(dest_dir, name)
+            if asset_patterns and not _matches_any_asset_pattern(
+                asset_patterns, name, relative_path
+            ):
                 continue
 
             resource_key = f"{repo}:{name}"
@@ -66,7 +72,7 @@ class GitHubReleasePlugin(Plugin):
             resources.append(
                 RemoteResource(
                     key=resource_key,
-                    relative_path=os.path.join(dest_dir, name),
+                    relative_path=relative_path,
                     remote_version=updated_at,
                     local_version=versions.get(resource_key),
                     meta={
@@ -122,10 +128,16 @@ class GitHubReleasePlugin(Plugin):
 def _fetch_latest_release(
     repo: str,
     etag: Optional[str],
+    include_prerelease: bool = False,
+    include_draft: bool = False,
     stdout_log_path: Optional[str] = None,
     stderr_log_path: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    url = f"https://api.github.com/repos/{repo}/releases"
+    use_latest_endpoint = not include_prerelease and not include_draft
+    if use_latest_endpoint:
+        url = f"https://api.github.com/repos/{repo}/releases/latest"
+    else:
+        url = f"https://api.github.com/repos/{repo}/releases"
     _append_log(stdout_log_path, f"github_release API endpoint: {url}")
     headers = {
         "Accept": "application/vnd.github+json",
@@ -144,14 +156,31 @@ def _fetch_latest_release(
                 _append_log(stdout_log_path, "github_release API response: 304 not modified")
                 return None
             body = response.read().decode("utf-8")
-            releases = json.loads(body)
-            if not releases:
+            payload = json.loads(body)
+            if not payload:
                 _append_log(stdout_log_path, "github_release API response: no releases")
                 return None
-            release = max(
-                releases,
-                key=lambda entry: entry.get("published_at") or entry.get("created_at") or "",
-            )
+            if isinstance(payload, list):
+                releases = payload
+                if not use_latest_endpoint:
+                    releases = [
+                        entry
+                        for entry in releases
+                        if bool(entry.get("prerelease")) == include_prerelease
+                        and bool(entry.get("draft")) == include_draft
+                    ]
+                    if not releases:
+                        _append_log(
+                            stdout_log_path,
+                            "github_release API response: no releases after prerelease/draft filter",
+                        )
+                        return None
+                release = max(
+                    releases,
+                    key=lambda entry: entry.get("published_at") or entry.get("created_at") or "",
+                )
+            else:
+                release = payload
             _append_log(
                 stdout_log_path,
                 f"github_release selected release: tag={release.get('tag_name')} id={release.get('id')}",
@@ -184,3 +213,44 @@ def _normalize_repo(job: Dict[str, Any]) -> str:
     raise ValueError(
         "github_release plugin requires repo in 'owner/name' form or owner + repo"
     )
+
+
+def _normalize_release_flags(job: Dict[str, Any]) -> tuple[bool, bool]:
+    prerelease = job.get("prerelease", False)
+    draft = job.get("draft", False)
+    if not isinstance(prerelease, bool):
+        raise ValueError("github_release prerelease must be a boolean when provided")
+    if not isinstance(draft, bool):
+        raise ValueError("github_release draft must be a boolean when provided")
+    return prerelease, draft
+
+
+def _normalize_asset_patterns(value: Any) -> list[re.Pattern[str]]:
+    if value is None:
+        return []
+    values: list[str]
+    if isinstance(value, str):
+        values = [value]
+    elif isinstance(value, list):
+        values = []
+        for item in value:
+            if not isinstance(item, str):
+                raise ValueError("github_release asset_regex list must contain strings")
+            values.append(item)
+    else:
+        raise ValueError("github_release asset_regex must be a string or list of strings")
+    patterns: list[re.Pattern[str]] = []
+    for item in values:
+        patterns.append(re.compile(item))
+    return patterns
+
+
+def _matches_any_asset_pattern(
+    patterns: list[re.Pattern[str]],
+    name: str,
+    relative_path: str,
+) -> bool:
+    for pattern in patterns:
+        if pattern.search(name) or pattern.search(relative_path):
+            return True
+    return False

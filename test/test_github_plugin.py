@@ -42,6 +42,189 @@ def _find_download(root: str, relative_path: str) -> str:
 
 
 class TestGitHubReleasePlugin(LoggedTestCase):
+    def test_github_plugin_uses_releases_endpoint_for_prerelease(self):
+        plugin = GitHubReleasePlugin()
+        job = {
+            "plugin": "github_release",
+            "repo": "owner/repo",
+            "prerelease": True,
+        }
+
+        release_payload = [
+            {
+                "id": 1,
+                "tag_name": "v1.0.0",
+                "prerelease": False,
+                "draft": False,
+                "published_at": "2024-01-01T00:00:00Z",
+                "assets": [],
+            },
+            {
+                "id": 2,
+                "tag_name": "v1.1.0-rc1",
+                "prerelease": True,
+                "draft": False,
+                "published_at": "2024-01-02T00:00:00Z",
+                "assets": [],
+            },
+        ]
+        seen_release_url = {"value": None}
+
+        def fake_urlopen(request, timeout=30):
+            url = request.full_url
+            if url.endswith("/releases"):
+                seen_release_url["value"] = url
+                body = json.dumps(release_payload).encode("utf-8")
+                return FakeResponse(body, headers={"ETag": '"etag"'})
+            return FakeResponse(b"content")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                result = run_job(plugin, job, state, downloads)
+
+        self.assertFalse(result.updated)
+        self.assertEqual(
+            seen_release_url["value"],
+            "https://api.github.com/repos/owner/repo/releases",
+        )
+
+    def test_github_plugin_uses_releases_endpoint_for_draft(self):
+        plugin = GitHubReleasePlugin()
+        job = {
+            "plugin": "github_release",
+            "repo": "owner/repo",
+            "draft": True,
+        }
+
+        release_payload = [
+            {
+                "id": 1,
+                "tag_name": "v1.0.0",
+                "prerelease": False,
+                "draft": False,
+                "published_at": "2024-01-01T00:00:00Z",
+                "assets": [],
+            },
+            {
+                "id": 2,
+                "tag_name": "v1.1.0-draft",
+                "prerelease": False,
+                "draft": True,
+                "published_at": "2024-01-03T00:00:00Z",
+                "assets": [],
+            },
+        ]
+        seen_release_url = {"value": None}
+
+        def fake_urlopen(request, timeout=30):
+            url = request.full_url
+            if url.endswith("/releases"):
+                seen_release_url["value"] = url
+                body = json.dumps(release_payload).encode("utf-8")
+                return FakeResponse(body, headers={"ETag": '"etag"'})
+            return FakeResponse(b"content")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                result = run_job(plugin, job, state, downloads)
+
+        self.assertFalse(result.updated)
+        self.assertEqual(
+            seen_release_url["value"],
+            "https://api.github.com/repos/owner/repo/releases",
+        )
+
+    def test_github_plugin_asset_regex_accepts_list(self):
+        plugin = GitHubReleasePlugin()
+        job = {
+            "plugin": "github_release",
+            "repo": "owner/repo",
+            "asset_regex": [r"\.dmg$", r"\.zip$"],
+        }
+
+        release_payload = {
+            "id": 10,
+            "assets": [
+                {
+                    "name": "tool.zip",
+                    "updated_at": "2024-01-01T00:00:00Z",
+                    "browser_download_url": "https://example.com/tool.zip",
+                }
+            ],
+        }
+
+        def fake_urlopen(request, timeout=30):
+            url = request.full_url
+            if url.endswith("/releases/latest"):
+                body = json.dumps([release_payload]).encode("utf-8")
+                return FakeResponse(body, headers={"ETag": '"etag"'})
+            return FakeResponse(b"content")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                result = run_job(plugin, job, state, downloads)
+
+        self.assertTrue(result.updated)
+
+    def test_github_plugin_asset_regex_rejects_invalid_list(self):
+        plugin = GitHubReleasePlugin()
+        job = {
+            "plugin": "github_release",
+            "repo": "owner/repo",
+            "asset_regex": [r"\.zip$", 123],
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            with self.assertRaises(RuntimeError):
+                run_job(plugin, job, state, os.path.join(tmp, "downloads"))
+
+    def test_github_plugin_asset_regex_matches_created_artifact_path(self):
+        plugin = GitHubReleasePlugin()
+        job = {
+            "plugin": "github_release",
+            "repo": "owner/repo",
+            "dest_dir": "releases/owner-repo",
+            "asset_regex": r"^releases/owner-repo/.*\.zip$",
+        }
+
+        release_payload = {
+            "id": 10,
+            "assets": [
+                {
+                    "name": "tool.zip",
+                    "updated_at": "2024-01-01T00:00:00Z",
+                    "browser_download_url": "https://example.com/tool.zip",
+                }
+            ],
+        }
+
+        def fake_urlopen(request, timeout=30):
+            url = request.full_url
+            if url.endswith("/releases/latest"):
+                body = json.dumps([release_payload]).encode("utf-8")
+                return FakeResponse(body, headers={"ETag": '"etag"'})
+            return FakeResponse(b"content")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                result = run_job(plugin, job, state, downloads)
+
+        self.assertTrue(result.updated)
+
     def test_github_plugin_supports_owner_plus_repo_fields(self):
         plugin = GitHubReleasePlugin()
         job = {
@@ -65,7 +248,7 @@ class TestGitHubReleasePlugin(LoggedTestCase):
 
         def fake_urlopen(request, timeout=30):
             url = request.full_url
-            if url.endswith("/releases"):
+            if url.endswith("/releases/latest"):
                 seen_release_url["value"] = url
                 body = json.dumps([release_payload]).encode("utf-8")
                 return FakeResponse(body, headers={"ETag": '"etag"'})
@@ -81,7 +264,7 @@ class TestGitHubReleasePlugin(LoggedTestCase):
         self.assertTrue(result.updated)
         self.assertEqual(
             seen_release_url["value"],
-            "https://api.github.com/repos/FreeCAD/FreeCAD/releases",
+            "https://api.github.com/repos/FreeCAD/FreeCAD/releases/latest",
         )
 
     def test_github_plugin_writes_debug_logs(self):
@@ -107,7 +290,7 @@ class TestGitHubReleasePlugin(LoggedTestCase):
 
         def fake_urlopen(request, timeout=30):
             url = request.full_url
-            if url.endswith("/releases"):
+            if url.endswith("/releases/latest"):
                 body = json.dumps([release_payload]).encode("utf-8")
                 return FakeResponse(body, headers={"ETag": '"etag"'})
             return FakeResponse(b"content")
@@ -157,7 +340,7 @@ class TestGitHubReleasePlugin(LoggedTestCase):
 
         def fake_urlopen(request, timeout=30):
             url = request.full_url
-            if url.endswith("/releases"):
+            if url.endswith("/releases/latest"):
                 body = json.dumps([release_payload]).encode("utf-8")
                 return FakeResponse(body, headers={"ETag": '"etag"'})
             return FakeResponse(b"content")
@@ -200,7 +383,7 @@ class TestGitHubReleasePlugin(LoggedTestCase):
 
         def fake_urlopen(request, timeout=30):
             url = request.full_url
-            if url.endswith("/releases"):
+            if url.endswith("/releases/latest"):
                 body = json.dumps([release_payload]).encode("utf-8")
                 return FakeResponse(body, headers={"ETag": '"etag"'})
             return FakeResponse(b"content")
@@ -246,7 +429,7 @@ class TestGitHubReleasePlugin(LoggedTestCase):
 
         def fake_urlopen(request, timeout=30):
             url = request.full_url
-            if url.endswith("/releases"):
+            if url.endswith("/releases/latest"):
                 body = json.dumps([release_payload]).encode("utf-8")
                 return FakeResponse(body, headers={"ETag": '"etag"'})
             return FakeResponse(b"content")
@@ -314,7 +497,7 @@ class TestGitHubReleasePlugin(LoggedTestCase):
 
         def fake_urlopen(request, timeout=30):
             url = request.full_url
-            if url.endswith("/releases"):
+            if url.endswith("/releases/latest"):
                 payload = release_payloads[calls["release"]]
                 calls["release"] += 1
                 body = json.dumps([payload]).encode("utf-8")
@@ -386,7 +569,7 @@ class TestGitHubReleasePlugin(LoggedTestCase):
 
         def fake_urlopen(request, timeout=30):
             url = request.full_url
-            if url.endswith("/releases"):
+            if url.endswith("/releases/latest"):
                 payload = release_payloads[calls["release"]]
                 calls["release"] += 1
                 body = json.dumps([payload]).encode("utf-8")
@@ -481,7 +664,7 @@ class TestGitHubReleasePlugin(LoggedTestCase):
 
         def fake_urlopen(request, timeout=30):
             url = request.full_url
-            if url.endswith("/releases"):
+            if url.endswith("/releases/latest"):
                 payload = release_payloads[calls["release"]]
                 calls["release"] += 1
                 body = json.dumps([payload]).encode("utf-8")

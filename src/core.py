@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -779,6 +780,13 @@ def _update_job_run_status(
 def _frequency_seconds(value: str) -> int:
     """Convert frequency value to minimum seconds between runs."""
     normalized = value.strip().lower()
+    match = re.match(r"^(\d+(?:\.\d+)?)?\s*([a-z]+)$", normalized)
+    if not match:
+        raise ValueError(f"Unknown frequency: {value}")
+    amount_text, unit_text = match.groups()
+    amount = float(amount_text) if amount_text else 1.0
+    if amount <= 0:
+        raise ValueError(f"Unknown frequency: {value}")
     aliases = {
         "min": "minute",
         "mins": "minute",
@@ -795,10 +803,10 @@ def _frequency_seconds(value: str) -> int:
         "year": "year",
         "years": "year",
     }
-    unit = aliases.get(normalized)
+    unit = aliases.get(unit_text)
     if not unit:
         raise ValueError(f"Unknown frequency: {value}")
-    return {
+    base = {
         "minute": 60,
         "hour": 60 * 60,
         "day": 60 * 60 * 24,
@@ -806,6 +814,7 @@ def _frequency_seconds(value: str) -> int:
         "month": 60 * 60 * 24 * 30,
         "year": 60 * 60 * 24 * 365,
     }[unit]
+    return int(amount * base)
 
 
 def job_key_for_config(job_config: Dict[str, Any]) -> str:

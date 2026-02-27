@@ -325,6 +325,52 @@ class TestConfigFile(LoggedTestCase):
             with self.assertRaises(ValueError):
                 load_config_file(config_path)
 
+    def test_workspace_rejects_invalid_enabled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = os.path.join(tmp, "config.yaml")
+            with open(config_path, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "workspace_root: downloads\n"
+                    "state_dir: state\n"
+                    "temp_dir: tmp\n"
+                    "workspaces:\n"
+                    "  - name: bad\n"
+                    "    enabled: maybe\n"
+                    "    jobs: []\n"
+                )
+
+            with self.assertRaises(ValueError):
+                load_config_file(config_path)
+
+    def test_disabled_workspace_skips_jobs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    enabled: false\n"
+                ),
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: missing-plugin\n"
+                    "      - name: shell-job\n"
+                    "        plugin: shell\n"
+                ),
+            )
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(["--config", config_path])
+            self.assertEqual(exit_code, 0)
+            out = stdout.getvalue()
+            self.assertIn("Workspace disabled", out)
+            self.assertIn("Workspace: ember-lark", stderr.getvalue())
+            self.assertIn("missing-plugin", out)
+            self.assertIn("shell-job", out)
+            self.assertIn("Summary:", out)
+            self.assertIn("downloaded=0", out)
+            self.assertIn("skipped=2", out)
+            self.assertIn("errors=0", out)
+
     def test_disabled_job_skips_without_plugin(self):
         with tempfile.TemporaryDirectory() as tmp:
             config_path = _write_config_file(
