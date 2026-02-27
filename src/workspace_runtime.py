@@ -339,6 +339,29 @@ def _record_job_failure(
     )
 
 
+def _print_trigger_skipped_jobs(
+    jobs: List[Dict[str, Any]],
+    *,
+    reason: str,
+) -> int:
+    print(f"Jobs: {len(jobs)}", file=sys.stderr)
+    name_width, plugin_width, status_width, updated_width = _print_job_table_header(jobs)
+    skipped = 0
+    for job in jobs:
+        name = job.get("name", job.get("plugin", "job"))
+        plugin_name = job.get("plugin", "")
+        message = _colorize(reason, "yellow")
+        print(
+            f"{name.ljust(name_width)} "
+            f"{plugin_name.ljust(plugin_width)} "
+            f"{'skipped'.ljust(status_width)} "
+            f"{'False'.ljust(updated_width)} "
+            f"{message}"
+        )
+        skipped += 1
+    return skipped
+
+
 def _run_workspace(
     workspace: Dict[str, Any],
     config: Dict[str, Any],
@@ -501,37 +524,17 @@ def _run_workspace_inner(
         total_skipped += trigger_skipped
         if errors:
             print("Trigger errors; skipping workspace jobs.")
-            print(f"Jobs: {len(jobs)}", file=sys.stderr)
-            name_width, plugin_width, status_width, updated_width = _print_job_table_header(jobs)
-            for job in jobs:
-                name = job.get("name", job.get("plugin", "job"))
-                plugin_name = job.get("plugin", "")
-                message = _colorize("Skipped by trigger error", "yellow")
-                print(
-                    f"{name.ljust(name_width)} "
-                    f"{plugin_name.ljust(plugin_width)} "
-                    f"{'skipped'.ljust(status_width)} "
-                    f"{'False'.ljust(updated_width)} "
-                    f"{message}"
-                )
-                total_skipped += 1
+            total_skipped += _print_trigger_skipped_jobs(
+                jobs,
+                reason="Skipped by trigger error",
+            )
             jobs = []
         if errors == 0 and not trigger_active:
             print("No trigger activity; skipping workspace jobs.")
-            print(f"Jobs: {len(jobs)}", file=sys.stderr)
-            name_width, plugin_width, status_width, updated_width = _print_job_table_header(jobs)
-            for job in jobs:
-                name = job.get("name", job.get("plugin", "job"))
-                plugin_name = job.get("plugin", "")
-                message = _colorize("Skipped by trigger", "yellow")
-                print(
-                    f"{name.ljust(name_width)} "
-                    f"{plugin_name.ljust(plugin_width)} "
-                    f"{'skipped'.ljust(status_width)} "
-                    f"{'False'.ljust(updated_width)} "
-                    f"{message}"
-                )
-                total_skipped += 1
+            total_skipped += _print_trigger_skipped_jobs(
+                jobs,
+                reason="Skipped by trigger",
+            )
             _print_summary(total_changed, total_skipped, errors)
             try:
                 notification_plugin.send(notification_queue)
