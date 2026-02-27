@@ -26,19 +26,7 @@ jobs:
 
       - name: Stamp package version from tag
         run: |
-          set -euo pipefail
-          TAG="${GITHUB_REF_NAME:-}"
-          if [[ "$TAG" == v* ]]; then
-            VERSION="${TAG#v}"
-            sed -E -i '0,/^version = "[^"]+"/s//version = "'"$VERSION"'"/' pyproject.toml
-            if ! grep -q '^version = "'"$VERSION"'"$' pyproject.toml; then
-              echo "Failed to stamp pyproject.toml version to $VERSION"
-              exit 1
-            fi
-            grep '^version = ' pyproject.toml
-          else
-            echo "Ref '$TAG' is not a version tag, leaving pyproject version unchanged"
-          fi
+          uv run python scripts/stamp_version.py
 
       - name: Build wheel
         run: |

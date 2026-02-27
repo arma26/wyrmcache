@@ -51,6 +51,7 @@ release-clean:
 
 release-check:
 	$(MAKE) release-clean
+	UV_CACHE_DIR=./.uv-cache uv run python scripts/stamp_version.py
 	uv run --with pypandoc-binary python scripts/generate_manpages.py
 	uv run --with build --with twine python -m build --sdist --wheel
 	uv run --with twine python -m twine check dist/*
