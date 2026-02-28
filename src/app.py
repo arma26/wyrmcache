@@ -5,7 +5,7 @@ import sysconfig
 from typing import Any
 
 from .config_loader import load_config_file, normalize_config
-from .core import PluginRegistry, run_job, run_typed_job
+from .core import PluginRegistry, iter_manifest_paths, run_job, run_typed_job, validate_manifest_file
 from .job_types import job_type_for_config
 from .notifications import build_notification_sender
 from .otel import init_otel, run_span_ids, start_span
@@ -65,6 +65,41 @@ def _import_workspace_assets(
         source_dir,
         execute=execute,
     )
+
+
+def _validate_downloads(download_dir: str) -> int:
+    if not os.path.isdir(download_dir):
+        print(_colorize(f"Download dir not found: {download_dir}", "red"), file=sys.stderr)
+        return 2
+
+    manifest_paths = iter_manifest_paths(download_dir)
+    results = [validate_manifest_file(path) for path in manifest_paths]
+    counts = {
+        "ok": 0,
+        "missing": 0,
+        "mismatch": 0,
+        "malformed": 0,
+    }
+    for result in results:
+        counts[result["status"]] += 1
+
+    for result in results:
+        if result["status"] == "ok":
+            continue
+        print(
+            f"{os.path.basename(result['manifest_path'])}: {result['status']} "
+            f"({result.get('final_path', 'no final_path')})"
+        )
+    print(
+        "Summary: "
+        f"ok={counts['ok']} "
+        f"missing={counts['missing']} "
+        f"mismatch={counts['mismatch']} "
+        f"malformed={counts['malformed']}"
+    )
+    if counts["missing"] or counts["mismatch"] or counts["malformed"]:
+        return 1
+    return 0
 
 
 def _validate_destination_preflight(config: dict[str, Any]) -> list[str]:
@@ -173,6 +208,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Seed a workspace epoch from existing files in SOURCE_DIR",
     )
     parser.add_argument(
+        "--validate-downloads",
+        metavar="DOWNLOAD_DIR",
+        help="Validate downloaded files against manifest content hashes",
+    )
+    parser.add_argument(
         "--yes",
         action="store_true",
         help="Execute destructive or state-changing import actions without dry-run preview",
@@ -204,12 +244,23 @@ def main(argv: list[str] | None = None) -> int:
     if args.lock and args.unlock:
         print(_colorize("Cannot use --lock and --unlock together", "red"), file=sys.stderr)
         return 2
-    if args.import_assets and (args.lock or args.unlock):
+    if args.import_assets and (args.lock or args.unlock or args.validate_downloads):
         print(
-            _colorize("Cannot use --import-assets with --lock or --unlock", "red"),
+            _colorize(
+                "Cannot use --import-assets with --lock, --unlock, or --validate-downloads",
+                "red",
+            ),
             file=sys.stderr,
         )
         return 2
+    if args.validate_downloads and (args.lock or args.unlock):
+        print(
+            _colorize("Cannot use --validate-downloads with --lock or --unlock", "red"),
+            file=sys.stderr,
+        )
+        return 2
+    if args.validate_downloads:
+        return _validate_downloads(args.validate_downloads)
 
     try:
         config = load_config_file(args.config)
