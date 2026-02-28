@@ -1151,6 +1151,64 @@ class TestConfigFile(LoggedTestCase):
             self.assertFalse(os.path.exists(matched_path))
             self.assertTrue(os.path.exists(unmatched_path))
 
+    def test_import_assets_yes_emits_otel_summary_attributes(self):
+        class FakeSpan:
+            def __init__(self):
+                self.attributes = {}
+
+            def set_attribute(self, key, value):  # noqa: ANN001, ANN201
+                self.attributes[key] = value
+
+        with tempfile.TemporaryDirectory() as tmp:
+            import_dir = os.path.join(tmp, "import")
+            os.makedirs(import_dir, exist_ok=True)
+            source_path = os.path.join(import_dir, "tool.zip")
+            with open(source_path, "w", encoding="utf-8") as handle:
+                handle.write("zip")
+
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    artifacts:\n"
+                    "      - release-assets/*.zip\n"
+                ),
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: release-assets\n"
+                    "        plugin: github_release\n"
+                    "        repo: owner/repo\n"
+                    "        asset_regex: '\\.zip$'\n"
+                ),
+            )
+
+            span = FakeSpan()
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("src.app.init_otel", return_value=object()), mock.patch(
+                "src.workspace_runtime.start_span",
+                return_value=nullcontext(span),
+            ), mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(
+                    [
+                        "--config",
+                        config_path,
+                        "--import-assets",
+                        WORKSPACE_NAME,
+                        source_path,
+                        "--yes",
+                    ]
+                )
+
+            self.assertEqual(exit_code, 0)
+            self.assertEqual(span.attributes["workspace.name"], WORKSPACE_NAME)
+            self.assertTrue(span.attributes["import.execute"])
+            self.assertFalse(span.attributes["import.post_delete"])
+            self.assertEqual(span.attributes["import.source_kind"], "file")
+            self.assertEqual(span.attributes["import.matched_jobs"], 1)
+            self.assertEqual(span.attributes["import.matched_resources"], 1)
+            self.assertEqual(span.attributes["import.imported"], 1)
+            self.assertTrue(span.attributes["import.promoted"])
+
     def test_import_assets_fails_on_ambiguous_match(self):
         with tempfile.TemporaryDirectory() as tmp:
             import_dir = os.path.join(tmp, "import")
@@ -1458,6 +1516,57 @@ class TestConfigFile(LoggedTestCase):
                     "manifest-b.json: ok (job/file-b.txt)",
                 ],
             )
+
+    def test_validate_downloads_emits_otel_summary_attributes(self):
+        class FakeSpan:
+            def __init__(self):
+                self.attributes = {}
+
+            def set_attribute(self, key, value):  # noqa: ANN001, ANN201
+                self.attributes[key] = value
+
+        with tempfile.TemporaryDirectory() as tmp:
+            download_dir = os.path.join(tmp, "downloads")
+            target_dir = os.path.join(download_dir, "job")
+            os.makedirs(target_dir, exist_ok=True)
+            final_path = os.path.join(target_dir, "file.txt")
+            with open(final_path, "w", encoding="utf-8") as handle:
+                handle.write("data")
+            manifest_path = os.path.join(target_dir, "manifest-test.json")
+            with open(manifest_path, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "{\n"
+                    '  "relative_path": "job/file.txt",\n'
+                    f'  "final_path": "{final_path}",\n'
+                    '  "content_md5": "8d777f385d3dfec8815d20f7496026dc"\n'
+                    "}\n"
+                )
+
+            span = FakeSpan()
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("src.app.init_otel", return_value=object()), mock.patch(
+                "src.app.start_span",
+                return_value=nullcontext(span),
+            ), mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(
+                    [
+                        "--config",
+                        _write_config_file(tmp),
+                        "--validate-downloads",
+                        download_dir,
+                    ]
+                )
+
+            self.assertEqual(exit_code, 0)
+            self.assertEqual(span.attributes["validation.root"], download_dir)
+            self.assertEqual(span.attributes["validation.manifest_count"], 1)
+            self.assertEqual(span.attributes["validation.max_workers"], 1)
+            self.assertEqual(span.attributes["validation.ok"], 1)
+            self.assertEqual(span.attributes["validation.missing"], 0)
+            self.assertEqual(span.attributes["validation.mismatch"], 0)
+            self.assertEqual(span.attributes["validation.malformed"], 0)
+            self.assertEqual(span.attributes["validation.exit_code"], 0)
 
 
 class TestLockfile(LoggedTestCase):

@@ -317,6 +317,58 @@ class TestStateStore(LoggedTestCase):
             self.assertEqual(file_mode & stat.S_IWUSR, 0)
             self.assertEqual(manifest_mode & stat.S_IWUSR, 0)
 
+    def test_run_job_records_finalize_attributes_on_download_span(self):
+        class StaticPlugin(Plugin):
+            name = "static"
+
+            def list_resources(self, job, local_state):
+                return ResourceListing(
+                    resources=[
+                        RemoteResource(
+                            key="res",
+                            relative_path="file.txt",
+                            remote_version="v2",
+                            local_version=None,
+                        )
+                    ]
+                )
+
+            def fetch(self, resource, temp_path):
+                with open(temp_path, "w", encoding="utf-8") as handle:
+                    handle.write("data")
+
+        class FakeSpan:
+            def __init__(self):
+                self.attributes = {}
+
+            def set_attribute(self, key, value):  # noqa: ANN001, ANN201
+                self.attributes[key] = value
+
+        plugin = StaticPlugin()
+        job = {"plugin": "static", "overwrite_destination": True}
+        spans = []
+
+        def _fake_start_span(tracer, name, attributes=None):
+            _ = tracer, name, attributes
+            span = FakeSpan()
+            spans.append(span)
+            return nullcontext(span)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            with mock.patch("src.core.get_tracer", return_value=object()), mock.patch(
+                "src.core.start_span",
+                side_effect=_fake_start_span,
+            ), mock.patch("time.time", return_value=1234):
+                result = run_job(plugin, job, state, os.path.join(tmp, "downloads"))
+
+        self.assertTrue(result.updated)
+        download_span = spans[-1]
+        self.assertTrue(download_span.attributes["download.finalize.updated"])
+        self.assertTrue(download_span.attributes["download.manifest_written"])
+        self.assertFalse(download_span.attributes["download.pruned_versions"])
+        self.assertTrue(download_span.attributes["download.overwrite_existing"])
+
     def test_run_imported_resource_reuses_finalize_and_state_updates(self):
         class StaticPlugin(Plugin):
             name = "static"

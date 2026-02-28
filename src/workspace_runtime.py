@@ -878,6 +878,7 @@ def _import_workspace_assets(
     *,
     execute: bool,
     post_import_delete: bool,
+    tracer: Any | None = None,
 ) -> int:
     workspace = _find_workspace(config.get("workspaces", []), workspace_name)
     if workspace is None:
@@ -912,65 +913,96 @@ def _import_workspace_assets(
     os.makedirs(log_root, exist_ok=True)
     registry = PluginRegistry()
     register_plugins(registry)
-    try:
-        planned_jobs, skipped_jobs = _plan_workspace_imports(
-            workspace=workspace,
-            source_dir=source_dir,
-            run_stage_dir=run_stage_dir,
-            temp_root=temp_root,
-            log_root=log_root,
-            state=state,
-        )
-        if not planned_jobs:
-            print(f"Workspace: {workspace_name}", file=sys.stderr)
-            print(_colorize("No matching assets to import", "yellow"))
-            print(f"Summary: matched=0 skipped_jobs={skipped_jobs} errors=0")
-            return 0
-        if not execute:
-            _print_import_preview(
-                workspace_name=workspace_name,
-                planned_jobs=planned_jobs,
-                skipped_jobs=skipped_jobs,
-                post_import_delete=post_import_delete,
+    source_kind = "file" if os.path.isfile(source_dir) else "directory"
+    with start_span(
+        tracer,
+        "wyrmcache.import",
+        {
+            "workspace.name": workspace_name,
+            "import.execute": execute,
+            "import.post_delete": post_import_delete,
+            "import.source_kind": source_kind,
+        },
+    ) as import_span:
+        if import_span is not None:
+            import_span.set_attribute("workspace.name", workspace_name)
+            import_span.set_attribute("import.execute", execute)
+            import_span.set_attribute("import.post_delete", post_import_delete)
+            import_span.set_attribute("import.source_kind", source_kind)
+        try:
+            planned_jobs, skipped_jobs = _plan_workspace_imports(
+                workspace=workspace,
+                source_dir=source_dir,
+                run_stage_dir=run_stage_dir,
+                temp_root=temp_root,
+                log_root=log_root,
+                state=state,
             )
-            return 0
-
-        imported = 0
-        print(f"Workspace: {workspace_name}", file=sys.stderr)
-        for job_config, planned_resources in planned_jobs:
-            plugin = registry.get(job_type_for_config(job_config) or "")
-            for planned in planned_resources:
-                result = run_imported_resource(
-                    plugin,
-                    PlannedImportResource(
-                        job=job_config,
-                        job_type=planned.job_type,
-                        source_path=planned.source_path,
-                        resource=planned.resource,
-                    ),
-                    state,
-                    run_stage_dir,
+            matched_resources = sum(len(planned) for _, planned in planned_jobs)
+            if import_span is not None:
+                import_span.set_attribute("import.matched_jobs", len(planned_jobs))
+                import_span.set_attribute("import.matched_resources", matched_resources)
+            if not planned_jobs:
+                print(f"Workspace: {workspace_name}", file=sys.stderr)
+                print(_colorize("No matching assets to import", "yellow"))
+                print(f"Summary: matched=0 skipped_jobs={skipped_jobs} errors=0")
+                if import_span is not None:
+                    import_span.set_attribute("import.imported", 0)
+                    import_span.set_attribute("import.promoted", False)
+                return 0
+            if not execute:
+                _print_import_preview(
+                    workspace_name=workspace_name,
+                    planned_jobs=planned_jobs,
+                    skipped_jobs=skipped_jobs,
+                    post_import_delete=post_import_delete,
                 )
-                imported += result.changed
+                if import_span is not None:
+                    import_span.set_attribute("import.imported", 0)
+                    import_span.set_attribute("import.promoted", False)
+                return 0
 
-        promoted = _promote_import_if_changed(
-            workspace_base=workspace_base,
-            run_stage_dir=run_stage_dir,
-            artifacts=artifacts,
-        )
-        if promoted is None:
-            print("No artifact changes; skipping promotion.")
+            imported = 0
+            print(f"Workspace: {workspace_name}", file=sys.stderr)
+            for job_config, planned_resources in planned_jobs:
+                plugin = registry.get(job_type_for_config(job_config) or "")
+                for planned in planned_resources:
+                    result = run_imported_resource(
+                        plugin,
+                        PlannedImportResource(
+                            job=job_config,
+                            job_type=planned.job_type,
+                            source_path=planned.source_path,
+                            resource=planned.resource,
+                        ),
+                        state,
+                        run_stage_dir,
+                    )
+                    imported += result.changed
+
+            promoted = _promote_import_if_changed(
+                workspace_base=workspace_base,
+                run_stage_dir=run_stage_dir,
+                artifacts=artifacts,
+            )
+            if import_span is not None:
+                import_span.set_attribute("import.imported", imported)
+                import_span.set_attribute("import.promoted", promoted is not None)
+            if promoted is None:
+                print("No artifact changes; skipping promotion.")
+                print(f"Summary: imported={imported} skipped_jobs={skipped_jobs} errors=0")
+                return 0
+
+            state.save()
+            if post_import_delete:
+                _delete_import_sources(planned_jobs)
+            print(f"Imported workspace epoch: {promoted}")
             print(f"Summary: imported={imported} skipped_jobs={skipped_jobs} errors=0")
             return 0
-
-        state.save()
-        if post_import_delete:
-            _delete_import_sources(planned_jobs)
-        print(f"Imported workspace epoch: {promoted}")
-        print(f"Summary: imported={imported} skipped_jobs={skipped_jobs} errors=0")
-        return 0
-    except Exception as exc:
-        print(_colorize(str(exc), "red"), file=sys.stderr)
-        return 2
-    finally:
-        shutil.rmtree(run_stage_dir, ignore_errors=True)
+        except Exception as exc:
+            if import_span is not None:
+                mark_span_error(import_span, exc)
+            print(_colorize(str(exc), "red"), file=sys.stderr)
+            return 2
+        finally:
+            shutil.rmtree(run_stage_dir, ignore_errors=True)

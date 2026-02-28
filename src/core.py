@@ -558,7 +558,7 @@ def run_imported_resource(
     resource = planned.resource
     local_version = resource.local_version or versions.get(resource.key)
     try:
-        updated_flag, skipped_flag, _ = _materialize_resource(
+        updated_flag, skipped_flag, _, _ = _materialize_resource(
             plugin=plugin,
             job_config=job_config,
             resource=resource,
@@ -706,7 +706,7 @@ def _run_plugin_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, down
                 ensure_dir(os.path.dirname(abs_dest_path))
                 temp_root = job_config.get("temp_root")
                 job_name = job_name_for_config(job_config)
-                updated_flag, skipped_flag, final_path = _materialize_resource(
+                updated_flag, skipped_flag, final_path, finalize_attrs = _materialize_resource(
                     plugin=plugin,
                     job_config=job_config,
                     resource=resource,
@@ -732,6 +732,8 @@ def _run_plugin_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, down
                         download_span.set_attribute("download.skip_reason", "version_compare")
                     if final_path:
                         download_span.set_attribute("download.final_path", final_path)
+                    for key, value in finalize_attrs.items():
+                        download_span.set_attribute(key, value)
             except Exception as exc:
                 if download_span is not None:
                     mark_span_error(download_span, exc)
@@ -792,7 +794,7 @@ def _materialize_resource(
     job_env: Optional[Dict[str, Any]],
     command_cwd: Optional[str],
     materialize: Callable[[str], None],
-) -> tuple[bool, bool, Optional[str]]:
+) -> tuple[bool, bool, Optional[str], Dict[str, Any]]:
     abs_dest_path = resolve_resource_path(
         job_config,
         resource.relative_path,
@@ -803,7 +805,12 @@ def _materialize_resource(
         job_config.get("output_dir"),
     )
     if resource.remote_version is not None and local_version == resource.remote_version:
-        return False, True, None
+        return False, True, None, {
+            "download.finalize.updated": False,
+            "download.manifest_written": False,
+            "download.pruned_versions": False,
+            "download.overwrite_existing": bool(job_config.get("overwrite_destination", False)),
+        }
 
     ensure_dir(os.path.dirname(abs_dest_path))
     temp_root = job_config.get("temp_root")
@@ -824,7 +831,12 @@ def _materialize_resource(
         command_cwd,
     ):
         os.remove(temp_path)
-        return False, True, None
+        return False, True, None, {
+            "download.finalize.updated": False,
+            "download.manifest_written": False,
+            "download.pruned_versions": False,
+            "download.overwrite_existing": bool(job_config.get("overwrite_destination", False)),
+        }
 
     updated_flag, final_path = finalize_download(
         temp_path,
@@ -836,6 +848,8 @@ def _materialize_resource(
         protected_versions=job_config.get("protected_versions"),
         overwrite_existing=job_config.get("overwrite_destination", False),
     )
+    manifest_written = False
+    pruned_versions = False
     if updated_flag:
         if final_path:
             manifest_path = write_manifest(
@@ -848,6 +862,7 @@ def _materialize_resource(
             )
             make_read_only(final_path)
             make_read_only(manifest_path)
+            manifest_written = True
         prune_keep = job_config.get("prune_keep_versions")
         if prune_keep:
             prune_versions(
@@ -857,10 +872,16 @@ def _materialize_resource(
                 allow_multiple=job_config.get("allow_multiple_prunes", False),
                 protected_versions=job_config.get("protected_versions"),
             )
+            pruned_versions = True
     if resource.remote_version is not None:
         versions[resource.key] = resource.remote_version
     plugin.after_finalize(resource, updated_flag, final_path)
-    return updated_flag, not updated_flag, final_path
+    return updated_flag, not updated_flag, final_path, {
+        "download.finalize.updated": updated_flag,
+        "download.manifest_written": manifest_written,
+        "download.pruned_versions": pruned_versions,
+        "download.overwrite_existing": bool(job_config.get("overwrite_destination", False)),
+    }
 
 
 def _base_version_parts(

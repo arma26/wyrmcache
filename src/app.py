@@ -9,7 +9,7 @@ from .config_loader import load_config_file, normalize_config
 from .core import PluginRegistry, iter_manifest_paths, run_job, run_typed_job, validate_manifest_file
 from .job_types import job_type_for_config
 from .notifications import build_notification_sender
-from .otel import init_otel, run_span_ids, start_span
+from .otel import get_tracer, init_otel, run_span_ids, start_span
 from .plugins import register_plugins
 from . import workspace_runtime
 
@@ -67,49 +67,64 @@ def _import_workspace_assets(
         source_dir,
         execute=execute,
         post_import_delete=post_import_delete,
+        tracer=get_tracer(),
     )
 
 
-def _validate_downloads(download_dir: str) -> int:
+def _validate_downloads(download_dir: str, tracer: Any | None = None) -> int:
     if not os.path.isdir(download_dir):
         print(_colorize(f"Download dir not found: {download_dir}", "red"), file=sys.stderr)
         return 2
 
-    manifest_paths = iter_manifest_paths(download_dir)
-    max_workers = min(8, max(1, len(manifest_paths)))
-    results: list[dict[str, Any]] = []
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        futures = [
-            executor.submit(validate_manifest_file, path, download_dir)
-            for path in manifest_paths
-        ]
-        for future in as_completed(futures):
-            results.append(future.result())
-    results.sort(key=lambda item: item["manifest_path"])
-    counts = {
-        "ok": 0,
-        "missing": 0,
-        "mismatch": 0,
-        "malformed": 0,
-    }
-    for result in results:
-        counts[result["status"]] += 1
+    with start_span(
+        tracer,
+        "wyrmcache.validate_downloads",
+        {"validation.root": download_dir},
+    ) as validate_span:
+        if validate_span is not None:
+            validate_span.set_attribute("validation.root", download_dir)
+        manifest_paths = iter_manifest_paths(download_dir)
+        max_workers = min(8, max(1, len(manifest_paths)))
+        results: list[dict[str, Any]] = []
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = [
+                executor.submit(validate_manifest_file, path, download_dir)
+                for path in manifest_paths
+            ]
+            for future in as_completed(futures):
+                results.append(future.result())
+        results.sort(key=lambda item: item["manifest_path"])
+        counts = {
+            "ok": 0,
+            "missing": 0,
+            "mismatch": 0,
+            "malformed": 0,
+        }
+        for result in results:
+            counts[result["status"]] += 1
 
-    for result in results:
+        for result in results:
+            print(
+                f"{os.path.basename(result['manifest_path'])}: {result['status']} "
+                f"({result.get('display_path', result.get('final_path', 'no final_path'))})"
+            )
         print(
-            f"{os.path.basename(result['manifest_path'])}: {result['status']} "
-            f"({result.get('display_path', result.get('final_path', 'no final_path'))})"
+            "Summary: "
+            f"ok={counts['ok']} "
+            f"missing={counts['missing']} "
+            f"mismatch={counts['mismatch']} "
+            f"malformed={counts['malformed']}"
         )
-    print(
-        "Summary: "
-        f"ok={counts['ok']} "
-        f"missing={counts['missing']} "
-        f"mismatch={counts['mismatch']} "
-        f"malformed={counts['malformed']}"
-    )
-    if counts["missing"] or counts["mismatch"] or counts["malformed"]:
-        return 1
-    return 0
+        exit_code = 1 if counts["missing"] or counts["mismatch"] or counts["malformed"] else 0
+        if validate_span is not None:
+            validate_span.set_attribute("validation.manifest_count", len(manifest_paths))
+            validate_span.set_attribute("validation.max_workers", max_workers)
+            validate_span.set_attribute("validation.ok", counts["ok"])
+            validate_span.set_attribute("validation.missing", counts["missing"])
+            validate_span.set_attribute("validation.mismatch", counts["mismatch"])
+            validate_span.set_attribute("validation.malformed", counts["malformed"])
+            validate_span.set_attribute("validation.exit_code", exit_code)
+        return exit_code
 
 
 def _validate_destination_preflight(config: dict[str, Any]) -> list[str]:
@@ -275,13 +290,21 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
     if args.validate_downloads:
-        return _validate_downloads(args.validate_downloads)
-
+        tracer = None
+        if os.path.exists(args.config):
+            try:
+                config = load_config_file(args.config)
+            except ValueError as exc:
+                print(_colorize(str(exc), "red"), file=sys.stderr)
+                return 2
+            tracer = init_otel(config.get("otel", {}))
+        return _validate_downloads(args.validate_downloads, tracer)
     try:
         config = load_config_file(args.config)
     except ValueError as exc:
         print(_colorize(str(exc), "red"), file=sys.stderr)
         return 2
+    tracer = init_otel(config.get("otel", {}))
     destination_errors = _validate_destination_preflight(config)
     if destination_errors:
         print(_colorize("Destination preflight failed:", "red"), file=sys.stderr)
@@ -297,8 +320,6 @@ def main(argv: list[str] | None = None) -> int:
             execute=args.yes,
             post_import_delete=args.post_import_delete,
         )
-
-    tracer = init_otel(config.get("otel", {}))
 
     exit_code = 0
     run_ids: tuple[str, str] | None = None
