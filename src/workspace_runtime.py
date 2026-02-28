@@ -581,13 +581,21 @@ def _prepare_import_stage_dir(
     return run_stage_dir
 
 
-def _iter_import_candidates(source_dir: str) -> List[LocalImportCandidate]:
+def _iter_import_candidates(source_path: str) -> List[LocalImportCandidate]:
     candidates: List[LocalImportCandidate] = []
-    for relpath in _iter_relative_files(source_dir):
-        source_path = os.path.join(source_dir, relpath)
+    if os.path.isfile(source_path):
         candidates.append(
             LocalImportCandidate(
                 source_path=source_path,
+                filename=os.path.basename(source_path),
+            )
+        )
+        return candidates
+    for relpath in _iter_relative_files(source_path):
+        absolute_path = os.path.join(source_path, relpath)
+        candidates.append(
+            LocalImportCandidate(
+                source_path=absolute_path,
                 filename=os.path.basename(relpath),
             )
         )
@@ -860,8 +868,11 @@ def _import_workspace_assets(
     if workspace is None:
         print(_colorize(f"Workspace not found: {workspace_name}", "red"), file=sys.stderr)
         return 2
-    if not os.path.isdir(source_dir):
-        print(_colorize(f"Import source dir not found: {source_dir}", "red"), file=sys.stderr)
+    if not os.path.isdir(source_dir) and not os.path.isfile(source_dir):
+        print(
+            _colorize(f"Import source path not found: {source_dir}", "red"),
+            file=sys.stderr,
+        )
         return 2
 
     workspace_root = config.get("workspace_root")

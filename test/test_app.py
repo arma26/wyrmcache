@@ -1017,6 +1017,56 @@ class TestConfigFile(LoggedTestCase):
             self.assertTrue(found_zip)
             self.assertFalse(found_txt)
 
+    def test_import_assets_yes_accepts_single_file_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            import_dir = os.path.join(tmp, "import")
+            os.makedirs(import_dir, exist_ok=True)
+            source_path = os.path.join(import_dir, "tool.zip")
+            with open(source_path, "w", encoding="utf-8") as handle:
+                handle.write("zip")
+
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    artifacts:\n"
+                    "      - release-assets/*.zip\n"
+                ),
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: release-assets\n"
+                    "        plugin: github_release\n"
+                    "        repo: owner/repo\n"
+                    "        asset_regex: '\\.zip$'\n"
+                ),
+            )
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(
+                    [
+                        "--config",
+                        config_path,
+                        "--import-assets",
+                        WORKSPACE_NAME,
+                        source_path,
+                        "--yes",
+                    ]
+                )
+
+            self.assertEqual(exit_code, 0)
+            epochs = self._workspace_epochs(tmp)
+            self.assertEqual(len(epochs), 1)
+            imported_path = os.path.join(
+                tmp,
+                "downloads",
+                WORKSPACE_NAME,
+                epochs[0],
+                "release-assets",
+                "tool.zip",
+            )
+            self.assertTrue(os.path.exists(imported_path))
+
     def test_import_assets_fails_on_ambiguous_match(self):
         with tempfile.TemporaryDirectory() as tmp:
             import_dir = os.path.join(tmp, "import")
