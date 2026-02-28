@@ -6,8 +6,15 @@ import unittest
 from contextlib import nullcontext
 from unittest import mock
 
-from src.core import PluginRegistry, StateStore, atomic_replace, download_to_temp, prune_versions
-from src.core import resolve_resource_path, run_job
+from src.core import (
+    PlannedImportResource,
+    PluginRegistry,
+    StateStore,
+    atomic_replace,
+    download_to_temp,
+    prune_versions,
+)
+from src.core import resolve_resource_path, run_imported_resource, run_job
 from src.core import Plugin, RemoteResource, ResourceListing
 from src.core import _log_subprocess_command
 from src.plugins import register_plugins
@@ -303,6 +310,54 @@ class TestStateStore(LoggedTestCase):
             manifest_mode = stat.S_IMODE(os.stat(os.path.join(dest_dir, manifests[0])).st_mode)
             self.assertEqual(file_mode & stat.S_IWUSR, 0)
             self.assertEqual(manifest_mode & stat.S_IWUSR, 0)
+
+    def test_run_imported_resource_reuses_finalize_and_state_updates(self):
+        class StaticPlugin(Plugin):
+            name = "static"
+
+        plugin = StaticPlugin()
+        job = {"plugin": "static", "name": "seed"}
+        with tempfile.TemporaryDirectory() as tmp:
+            source_path = os.path.join(tmp, "source.txt")
+            with open(source_path, "w", encoding="utf-8") as handle:
+                handle.write("seed-data")
+
+            state = StateStore(os.path.join(tmp, "state.json"))
+            resource = RemoteResource(
+                key="seed-key",
+                relative_path="release-assets/file.txt",
+                remote_version="import-v1",
+            )
+            planned = PlannedImportResource(
+                job=job,
+                job_type="static",
+                source_path=source_path,
+                resource=resource,
+            )
+
+            with mock.patch("time.time", return_value=1234):
+                result = run_imported_resource(
+                    plugin,
+                    planned,
+                    state,
+                    os.path.join(tmp, "downloads"),
+                )
+
+            self.assertTrue(result.updated)
+            final_dir = os.path.join(tmp, "downloads", "seed", "release-assets", "1234")
+            final_path = os.path.join(final_dir, "file.txt")
+            with open(final_path, "r", encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), "seed-data")
+            manifests = [
+                name
+                for name in os.listdir(final_dir)
+                if name.startswith("manifest-") and name.endswith(".json")
+            ]
+            self.assertEqual(len(manifests), 1)
+            self.assertEqual(
+                state.get_plugin_state("static").get("versions", {}).get("seed-key"),
+                "import-v1",
+            )
 
     def test_run_job_cleans_temp_root_on_success(self):
         """Removes the job temp dir after a successful run."""

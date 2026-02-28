@@ -10,7 +10,7 @@ import time
 import base64
 import errno
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional, List, Tuple
+from typing import Any, Callable, Dict, Optional, List, Tuple
 
 from .job_types import is_core_action_type, job_name_for_config, job_type_for_config
 from .otel import get_tracer, mark_span_error, start_span
@@ -69,6 +69,20 @@ class ResourceListing:
     resources: List[RemoteResource]
     message: Optional[str] = None
     state_updates: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class LocalImportCandidate:
+    source_path: str
+    filename: str
+
+
+@dataclass
+class PlannedImportResource:
+    job: Dict[str, Any]
+    job_type: str
+    source_path: str
+    resource: RemoteResource
 
 
 class PluginRegistry:
@@ -462,6 +476,51 @@ def run_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, downloads_di
     return _run_plugin_job(plugin, job, state, downloads_dir)
 
 
+def run_imported_resource(
+    plugin: Plugin,
+    planned: PlannedImportResource,
+    state: StateStore,
+    downloads_dir: str,
+) -> PluginResult:
+    job_config = resolve_job_config(planned.job, downloads_dir)
+    command_cwd = resolve_job_cwd(job_config)
+    job_env = job_config.get("env")
+    plugin_state = state.get_plugin_state(plugin.name)
+    versions = dict(plugin_state.get("versions", {}))
+    resource = planned.resource
+    local_version = resource.local_version or versions.get(resource.key)
+    try:
+        updated_flag, skipped_flag, _ = _materialize_resource(
+            plugin=plugin,
+            job_config=job_config,
+            resource=resource,
+            local_version=local_version,
+            versions=versions,
+            job_env=job_env,
+            command_cwd=command_cwd,
+            materialize=lambda temp_path: shutil.copy2(planned.source_path, temp_path),
+        )
+    finally:
+        _cleanup_temp_root(
+            job_config.get("temp_root"),
+            job_name_for_config(job_config),
+        )
+
+    plugin_state["versions"] = versions
+    _update_job_run_status(
+        plugin_state,
+        job_config,
+        _effective_frequency(job_config, plugin_state),
+        "ok",
+    )
+    plugin.after_job(job_config, plugin_state)
+    if updated_flag:
+        return PluginResult(updated=True, message="downloaded 1 resource(s)", changed=1)
+    if skipped_flag:
+        return PluginResult(updated=False, message="skipped 1 resource(s)", skipped=1)
+    return PluginResult(updated=False, message="no new resources")
+
+
 def run_typed_job(
     registry: PluginRegistry,
     job: Dict[str, Any],
@@ -579,75 +638,30 @@ def _run_plugin_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, down
                 ensure_dir(os.path.dirname(abs_dest_path))
                 temp_root = job_config.get("temp_root")
                 job_name = job_name_for_config(job_config)
-                temp_path = download_to_temp(abs_dest_path, temp_root, job_name)
-                try:
-                    plugin.fetch(resource, temp_path)
-                except Exception as exc:
-                    raise RuntimeError(plugin.format_error(exc)) from exc
-                _set_plugin_timing_attributes(download_span, resource.meta.get("otel_timings"))
-
-                if _version_override_says_same(
-                    job_config.get("version_compare_command"),
-                    local_version,
-                    resource.remote_version,
-                    base_root,
-                    relpath,
-                    temp_path,
-                    job_config.get("stdout_log_path"),
-                    job_config.get("stderr_log_path"),
-                    job_env,
-                    command_cwd,
-                ):
-                    os.remove(temp_path)
-                    if download_span is not None:
-                        download_span.set_attribute("download.updated", False)
-                        download_span.set_attribute("download.skipped", True)
-                        download_span.set_attribute("download.skip_reason", "version_compare")
-                    skipped += 1
-                    continue
-
-                updated_flag, final_path = finalize_download(
-                    temp_path,
-                    abs_dest_path,
-                    job_config.get("keep_versions"),
-                    base_root,
-                    relpath,
-                    allow_multiple_prunes=job_config.get("allow_multiple_prunes", False),
-                    protected_versions=job_config.get("protected_versions"),
-                    overwrite_existing=job_config.get("overwrite_destination", False),
+                updated_flag, skipped_flag, final_path = _materialize_resource(
+                    plugin=plugin,
+                    job_config=job_config,
+                    resource=resource,
+                    local_version=local_version,
+                    versions=versions,
+                    job_env=job_env,
+                    command_cwd=command_cwd,
+                    materialize=lambda temp_path: _fetch_plugin_resource(
+                        plugin,
+                        resource,
+                        temp_path,
+                    ),
                 )
+                _set_plugin_timing_attributes(download_span, resource.meta.get("otel_timings"))
                 if updated_flag:
                     updated += 1
-                    if final_path:
-                        manifest_path = write_manifest(
-                            final_path,
-                            job_config,
-                            resource,
-                            plugin.name,
-                            local_version,
-                            resource.remote_version,
-                        )
-                        make_read_only(final_path)
-                        make_read_only(manifest_path)
-                    prune_keep = job_config.get("prune_keep_versions")
-                    if prune_keep:
-                        prune_versions(
-                            job_config.get("version_root", os.path.dirname(abs_dest_path)),
-                            os.path.basename(abs_dest_path),
-                            prune_keep,
-                            allow_multiple=job_config.get("allow_multiple_prunes", False),
-                            protected_versions=job_config.get("protected_versions"),
-                        )
-                else:
+                if skipped_flag:
                     skipped += 1
-
-                if resource.remote_version is not None:
-                    versions[resource.key] = resource.remote_version
-                plugin.after_finalize(resource, updated_flag, final_path)
-                _set_plugin_timing_attributes(download_span, resource.meta.get("otel_timings"))
                 if download_span is not None:
                     download_span.set_attribute("download.updated", updated_flag)
                     download_span.set_attribute("download.skipped", not updated_flag)
+                    if skipped_flag and not updated_flag:
+                        download_span.set_attribute("download.skip_reason", "version_compare")
                     if final_path:
                         download_span.set_attribute("download.final_path", final_path)
             except Exception as exc:
@@ -691,6 +705,94 @@ def _run_plugin_job(plugin: Plugin, job: Dict[str, Any], state: StateStore, down
             skipped=skipped,
         )
     return PluginResult(updated=False, message="no new resources")
+
+
+def _fetch_plugin_resource(plugin: Plugin, resource: RemoteResource, temp_path: str) -> None:
+    try:
+        plugin.fetch(resource, temp_path)
+    except Exception as exc:
+        raise RuntimeError(plugin.format_error(exc)) from exc
+
+
+def _materialize_resource(
+    *,
+    plugin: Plugin,
+    job_config: Dict[str, Any],
+    resource: RemoteResource,
+    local_version: Optional[str],
+    versions: Dict[str, Any],
+    job_env: Optional[Dict[str, Any]],
+    command_cwd: Optional[str],
+    materialize: Callable[[str], None],
+) -> tuple[bool, bool, Optional[str]]:
+    abs_dest_path = resolve_resource_path(
+        job_config,
+        resource.relative_path,
+    )
+    base_root, relpath = _base_version_parts(
+        abs_dest_path,
+        job_config.get("base_output_dir"),
+        job_config.get("output_dir"),
+    )
+    if resource.remote_version is not None and local_version == resource.remote_version:
+        return False, True, None
+
+    ensure_dir(os.path.dirname(abs_dest_path))
+    temp_root = job_config.get("temp_root")
+    job_name = job_name_for_config(job_config)
+    temp_path = download_to_temp(abs_dest_path, temp_root, job_name)
+    materialize(temp_path)
+
+    if _version_override_says_same(
+        job_config.get("version_compare_command"),
+        local_version,
+        resource.remote_version,
+        base_root,
+        relpath,
+        temp_path,
+        job_config.get("stdout_log_path"),
+        job_config.get("stderr_log_path"),
+        job_env,
+        command_cwd,
+    ):
+        os.remove(temp_path)
+        return False, True, None
+
+    updated_flag, final_path = finalize_download(
+        temp_path,
+        abs_dest_path,
+        job_config.get("keep_versions"),
+        base_root,
+        relpath,
+        allow_multiple_prunes=job_config.get("allow_multiple_prunes", False),
+        protected_versions=job_config.get("protected_versions"),
+        overwrite_existing=job_config.get("overwrite_destination", False),
+    )
+    if updated_flag:
+        if final_path:
+            manifest_path = write_manifest(
+                final_path,
+                job_config,
+                resource,
+                plugin.name,
+                local_version,
+                resource.remote_version,
+            )
+            make_read_only(final_path)
+            make_read_only(manifest_path)
+        prune_keep = job_config.get("prune_keep_versions")
+        if prune_keep:
+            prune_versions(
+                job_config.get("version_root", os.path.dirname(abs_dest_path)),
+                os.path.basename(abs_dest_path),
+                prune_keep,
+                allow_multiple=job_config.get("allow_multiple_prunes", False),
+                protected_versions=job_config.get("protected_versions"),
+            )
+    if resource.remote_version is not None:
+        versions[resource.key] = resource.remote_version
+    plugin.after_finalize(resource, updated_flag, final_path)
+    return updated_flag, not updated_flag, final_path
 
 
 def _base_version_parts(
