@@ -72,11 +72,11 @@ release-tag:
 	fi
 	@if [ "$(DRY_RUN)" = "1" ]; then \
 		echo "[dry-run] would create/update tag v$(VERSION) at $(RELEASE_BRANCH)"; \
-		echo "[dry-run] jj tag set v$(VERSION) --revision $(RELEASE_BRANCH) --allow-move"; \
+		echo "[dry-run] jj tag set v$(VERSION) --revision 'bookmarks($(RELEASE_BRANCH))' --allow-move"; \
 		echo "[dry-run] jj git push --bookmark $(RELEASE_BRANCH) --dry-run"; \
 		echo "[dry-run] git push --dry-run origin refs/tags/v$(VERSION)"; \
 	else \
-		jj tag set v$(VERSION) --revision $(RELEASE_BRANCH) --allow-move; \
+		jj tag set v$(VERSION) --revision "bookmarks($(RELEASE_BRANCH))" --allow-move; \
 		jj git push --bookmark $(RELEASE_BRANCH); \
 		git push origin refs/tags/v$(VERSION); \
 	fi
