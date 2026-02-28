@@ -130,6 +130,55 @@ class TestPageFileLinksPlugin(LoggedTestCase):
 
         self.assertEqual(listing.resources, [])
 
+    def test_resource_key_and_relative_path_are_deterministic(self):
+        plugin = PageFileLinksPlugin()
+        job = {
+            "name": "docs",
+            "plugin": "page_file_links",
+            "url": "https://example.com/downloads/",
+            "file_globs": ["guide.pdf"],
+            "dest_dir": "pdfs",
+        }
+        index_html = (
+            "<html><body>"
+            '<a href="guide.pdf">Guide</a>'
+            "</body></html>"
+        ).encode("utf-8")
+
+        with mock.patch(
+            "urllib.request.urlopen",
+            return_value=_FakeResponse(index_html),
+        ):
+            listing = plugin.list_resources(job, {"versions": {}})
+
+        self.assertEqual(len(listing.resources), 1)
+        resource = listing.resources[0]
+        self.assertEqual(resource.key, "docs:https://example.com/downloads/guide.pdf")
+        self.assertEqual(resource.relative_path, os.path.join("pdfs", "guide.pdf"))
+
+    def test_rejects_duplicate_basename_from_distinct_absolute_urls(self):
+        plugin = PageFileLinksPlugin()
+        job = {
+            "plugin": "page_file_links",
+            "url": "https://example.com/downloads/",
+            "file_globs": ["guide.pdf"],
+        }
+        index_html = (
+            "<html><body>"
+            '<a href="https://cdn.example.com/a/guide.pdf">A</a>'
+            '<a href="https://mirror.example.com/b/guide.pdf">B</a>'
+            "</body></html>"
+        ).encode("utf-8")
+
+        with mock.patch(
+            "urllib.request.urlopen",
+            return_value=_FakeResponse(index_html),
+        ):
+            with self.assertRaises(ValueError) as ctx:
+                plugin.list_resources(job, {"versions": {}})
+
+        self.assertIn("guide.pdf", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
