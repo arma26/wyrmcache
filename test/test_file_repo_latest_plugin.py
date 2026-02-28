@@ -110,3 +110,39 @@ class TestFileRepoLatestPlugin(LoggedTestCase):
 
             self.assertFalse(result.updated)
             self.assertEqual(result.message, "no resources")
+
+    def test_skips_entries_without_last_modified(self):
+        plugin = FileRepoLatestPlugin()
+        job = {
+            "plugin": "file_repo_latest",
+            "url": "https://download.kiwix.org/zim/stack_exchange/",
+            "file_globs": ["*.zim"],
+        }
+
+        index_html = (
+            "<html><body>"
+            '<a href="a.zim">a.zim</a> 2026-02-01 12:00 10M\n'
+            '<a href="b.zim">b.zim</a>\n'
+            "</body></html>"
+        ).encode("utf-8")
+
+        downloads = []
+
+        def _urlopen(req, timeout=30):
+            _ = timeout
+            url = req.full_url if hasattr(req, "full_url") else req
+            if url == "https://download.kiwix.org/zim/stack_exchange/":
+                return _FakeResponse(index_html)
+            downloads.append(url)
+            return _FakeResponse(b"payload")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            downloads_dir = os.path.join(tmp, "downloads")
+            with mock.patch("urllib.request.urlopen", side_effect=_urlopen):
+                result = run_job(plugin, job, state, downloads_dir)
+
+            self.assertTrue(result.updated)
+            self.assertEqual(
+                downloads, ["https://download.kiwix.org/zim/stack_exchange/a.zim"]
+            )
