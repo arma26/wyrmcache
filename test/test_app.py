@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -611,6 +612,18 @@ class TestLoadConfigFile(LoggedTestCase):
 
 
 class TestConfigFile(LoggedTestCase):
+    def _workspace_epochs(self, root: str) -> list[str]:
+        workspace_root = os.path.join(root, "downloads", WORKSPACE_NAME)
+        if not os.path.isdir(workspace_root):
+            return []
+        return sorted(
+            [
+                name
+                for name in os.listdir(workspace_root)
+                if name.isdigit() and os.path.isdir(os.path.join(workspace_root, name))
+            ]
+        )
+
     def test_main_man_flag_prints_cli_manpage_info(self):
         stdout = io.StringIO()
         stderr = io.StringIO()
@@ -839,6 +852,211 @@ class TestConfigFile(LoggedTestCase):
             self.assertIn("Destination preflight failed", stderr.getvalue())
             self.assertIn("dropbox-sync", stderr.getvalue())
             self.assertIn(os.path.abspath(missing_temp_root), stderr.getvalue())
+
+    def test_import_assets_dry_run_reports_job_matches_without_writing_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            import_dir = os.path.join(tmp, "import")
+            os.makedirs(import_dir, exist_ok=True)
+            with open(
+                os.path.join(import_dir, "ai.stackexchange.com_en_all_2026-02.zim"),
+                "w",
+                encoding="utf-8",
+            ) as handle:
+                handle.write("zim")
+
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    artifacts:\n"
+                    "      - release-assets/**/*.zim\n"
+                ),
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: release-assets\n"
+                    "        plugin: file_repo_latest\n"
+                    "        url: https://download.kiwix.org/zim/stack_exchange/\n"
+                    "        file_globs:\n"
+                    "          - ai.stackexchange.com_en_all_*.zim\n"
+                ),
+            )
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(
+                    [
+                        "--config",
+                        config_path,
+                        "--import-assets",
+                        WORKSPACE_NAME,
+                        import_dir,
+                    ]
+                )
+
+            self.assertEqual(exit_code, 0)
+            self.assertIn("dry-run", stdout.getvalue().lower())
+            self.assertIn("release-assets", stdout.getvalue())
+            self.assertEqual(self._workspace_epochs(tmp), [])
+            self.assertFalse(
+                os.path.exists(os.path.join(tmp, "state", WORKSPACE_NAME, "state.json"))
+            )
+
+    def test_import_assets_yes_imports_file_repo_latest_using_normal_job_state_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            import_dir = os.path.join(tmp, "import")
+            os.makedirs(import_dir, exist_ok=True)
+            filename = "ai.stackexchange.com_en_all_2026-02.zim"
+            with open(os.path.join(import_dir, filename), "w", encoding="utf-8") as handle:
+                handle.write("zim")
+
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    artifacts:\n"
+                    "      - release-assets/**/*.zim\n"
+                ),
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: release-assets\n"
+                    "        plugin: file_repo_latest\n"
+                    "        url: https://download.kiwix.org/zim/stack_exchange/\n"
+                    "        file_globs:\n"
+                    "          - ai.stackexchange.com_en_all_*.zim\n"
+                ),
+            )
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(
+                    [
+                        "--config",
+                        config_path,
+                        "--import-assets",
+                        WORKSPACE_NAME,
+                        import_dir,
+                        "--yes",
+                    ]
+                )
+
+            self.assertEqual(exit_code, 0)
+            epochs = self._workspace_epochs(tmp)
+            self.assertEqual(len(epochs), 1)
+            state_path = os.path.join(tmp, "state", WORKSPACE_NAME, "state.json")
+            with open(state_path, "r", encoding="utf-8") as handle:
+                state_data = json.load(handle)
+            versions = state_data["plugins"]["file_repo_latest"]["versions"]
+            expected_key = (
+                "release-assets:"
+                "https://download.kiwix.org/zim/stack_exchange/:"
+                f"{filename}"
+            )
+            self.assertIn(expected_key, versions)
+
+            epoch_dir = os.path.join(tmp, "downloads", WORKSPACE_NAME, epochs[0])
+            manifests = []
+            for dirpath, _, filenames in os.walk(epoch_dir):
+                manifests.extend(
+                    os.path.join(dirpath, name)
+                    for name in filenames
+                    if name.startswith("manifest-") and name.endswith(".json")
+                )
+            self.assertTrue(manifests)
+
+    def test_import_assets_yes_imports_github_release_using_asset_regex(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            import_dir = os.path.join(tmp, "import")
+            os.makedirs(import_dir, exist_ok=True)
+            with open(os.path.join(import_dir, "tool.zip"), "w", encoding="utf-8") as handle:
+                handle.write("zip")
+            with open(os.path.join(import_dir, "tool.txt"), "w", encoding="utf-8") as handle:
+                handle.write("txt")
+
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    artifacts:\n"
+                    "      - release-assets/*.zip\n"
+                ),
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: release-assets\n"
+                    "        plugin: github_release\n"
+                    "        repo: owner/repo\n"
+                    "        asset_regex: '\\.zip$'\n"
+                ),
+            )
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(
+                    [
+                        "--config",
+                        config_path,
+                        "--import-assets",
+                        WORKSPACE_NAME,
+                        import_dir,
+                        "--yes",
+                    ]
+                )
+
+            self.assertEqual(exit_code, 0)
+            epochs = self._workspace_epochs(tmp)
+            self.assertEqual(len(epochs), 1)
+            epoch_dir = os.path.join(tmp, "downloads", WORKSPACE_NAME, epochs[0])
+            found_zip = []
+            found_txt = []
+            for dirpath, _, filenames in os.walk(epoch_dir):
+                for name in filenames:
+                    if name == "tool.zip":
+                        found_zip.append(os.path.join(dirpath, name))
+                    if name == "tool.txt":
+                        found_txt.append(os.path.join(dirpath, name))
+            self.assertTrue(found_zip)
+            self.assertFalse(found_txt)
+
+    def test_import_assets_fails_on_ambiguous_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            import_dir = os.path.join(tmp, "import")
+            os.makedirs(import_dir, exist_ok=True)
+            with open(os.path.join(import_dir, "tool-linux.zip"), "w", encoding="utf-8") as handle:
+                handle.write("linux")
+            with open(os.path.join(import_dir, "tool-macos.zip"), "w", encoding="utf-8") as handle:
+                handle.write("macos")
+
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    artifacts:\n"
+                    "      - release-assets/*.zip\n"
+                ),
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: release-assets\n"
+                    "        plugin: github_release\n"
+                    "        repo: owner/repo\n"
+                    "        asset_regex: '\\.zip$'\n"
+                ),
+            )
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(
+                    [
+                        "--config",
+                        config_path,
+                        "--import-assets",
+                        WORKSPACE_NAME,
+                        import_dir,
+                        "--yes",
+                    ]
+                )
+
+            self.assertEqual(exit_code, 2)
+            self.assertIn("ambiguous", stderr.getvalue().lower())
+            self.assertEqual(self._workspace_epochs(tmp), [])
 
     def test_import_assets_applies_workspace_and_job_filters(self):
         with tempfile.TemporaryDirectory() as tmp:
