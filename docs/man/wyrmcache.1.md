@@ -61,8 +61,8 @@ wyrmcache - versioned offline asset runner with plugin jobs
 **--validate-downloads** DOWNLOAD_DIR
 : Read-only manifest audit. Scans for `manifest-*.json`, validates `content_md5`,
 : prefers an adjacent sibling asset, then `relative_path` resolved from the manifest
-: location, only falls back to `final_path` for older manifests, and prints one
-: line per manifest result by default.
+: location, only falls back to `final_path` for older manifests, validates manifests
+: concurrently, and prints one line per manifest result in sorted order by default.
 
 **--man**
 : Print CLI manpage command and installed path, then exit.

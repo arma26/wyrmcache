@@ -163,6 +163,7 @@ workspace promotion checks just like a network-backed run.
   inside the validated tree
 - otherwise, fall back to `final_path` for older manifests
 - print one line per manifest result by default, followed by the summary
+- validate manifests concurrently while keeping printed output sorted by manifest path
 
 - `0` when all manifests validate
 - `1` when any manifest is missing, mismatched, or malformed

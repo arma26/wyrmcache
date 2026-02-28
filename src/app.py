@@ -2,6 +2,7 @@ import argparse
 import os
 import sys
 import sysconfig
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
 from .config_loader import load_config_file, normalize_config
@@ -75,7 +76,16 @@ def _validate_downloads(download_dir: str) -> int:
         return 2
 
     manifest_paths = iter_manifest_paths(download_dir)
-    results = [validate_manifest_file(path, download_dir) for path in manifest_paths]
+    max_workers = min(8, max(1, len(manifest_paths)))
+    results: list[dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = [
+            executor.submit(validate_manifest_file, path, download_dir)
+            for path in manifest_paths
+        ]
+        for future in as_completed(futures):
+            results.append(future.result())
+    results.sort(key=lambda item: item["manifest_path"])
     counts = {
         "ok": 0,
         "missing": 0,

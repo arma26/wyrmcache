@@ -1392,6 +1392,73 @@ class TestConfigFile(LoggedTestCase):
             self.assertIn("manifest-test.json", stdout.getvalue())
             self.assertIn("malformed", stdout.getvalue())
 
+    def test_validate_downloads_sorts_output_when_validation_runs_out_of_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            download_dir = os.path.join(tmp, "downloads")
+            target_dir = os.path.join(download_dir, "job")
+            os.makedirs(target_dir, exist_ok=True)
+            first_manifest = os.path.join(target_dir, "manifest-b.json")
+            second_manifest = os.path.join(target_dir, "manifest-a.json")
+            for path in (first_manifest, second_manifest):
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(
+                        "{\n"
+                        '  "relative_path": "job/file.txt",\n'
+                        '  "final_path": "/stale/tmp/file.txt",\n'
+                        '  "content_md5": "8d777f385d3dfec8815d20f7496026dc"\n'
+                        "}\n"
+                    )
+
+            results = {
+                first_manifest: {
+                    "manifest_path": first_manifest,
+                    "status": "ok",
+                    "display_path": "job/file-b.txt",
+                },
+                second_manifest: {
+                    "manifest_path": second_manifest,
+                    "status": "ok",
+                    "display_path": "job/file-a.txt",
+                },
+            }
+
+            class _FakeFuture:
+                def __init__(self, result):
+                    self._result = result
+
+                def result(self):
+                    return self._result
+
+            def _fake_submit(fn, path, download_root):
+                _ = fn, download_root
+                return _FakeFuture(results[path])
+
+            def _fake_as_completed(futures):
+                return list(reversed(futures))
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("src.app.ThreadPoolExecutor") as mock_pool, mock.patch(
+                "src.app.as_completed",
+                side_effect=_fake_as_completed,
+            ), mock.patch(
+                "src.app.validate_manifest_file",
+                side_effect=lambda path, root: results[path],
+            ):
+                mock_pool.return_value.__enter__.return_value.submit.side_effect = _fake_submit
+                with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                    exit_code = app_main(["--validate-downloads", download_dir])
+
+            self.assertEqual(exit_code, 0)
+            lines = [line for line in stdout.getvalue().splitlines() if line.startswith("manifest-")]
+            self.assertEqual(
+                lines,
+                [
+                    "manifest-a.json: ok (job/file-a.txt)",
+                    "manifest-b.json: ok (job/file-b.txt)",
+                ],
+            )
+
 
 class TestLockfile(LoggedTestCase):
     def test_lock_creates_manual_lockfile(self):
