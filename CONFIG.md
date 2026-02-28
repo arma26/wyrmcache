@@ -364,6 +364,25 @@ Each notification handler supports:
       - "--tries=1"
     dest: bundles/blender-release.tar
 
+  # file_repo_latest plugin
+  - name: kiwix-latest
+    plugin: file_repo_latest
+    url: "https://download.kiwix.org/zim/stack_exchange/"
+    file_globs:
+      - "*.stackexchange.com_en_all_*.zim"
+    # optional: local html snapshot to avoid live index fetch
+    index_html_file: "/path/to/Index of _zim_stack_exchange.html"
+    # optional: allow no matches (default false)
+    allow_no_matches: false
+    # optional: custom user agent
+    user_agent: "Mozilla/5.0 ..."
+    # optional: DNS override for index curl and file download
+    resolve_ip: "1.1.1.1"
+    # optional: extra args for index curl (string or list)
+    curl_args: "--connect-timeout 5"
+    # optional: subdir under output_dir for flattened downloads
+    dest_dir: kiwix
+
   # git plugin
   - name: git-job
     plugin: git
