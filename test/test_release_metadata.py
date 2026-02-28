@@ -8,6 +8,8 @@ from pathlib import Path
 
 def _load_release_metadata_module():
     script_path = Path(__file__).resolve().parent.parent / "scripts" / "generate_release_metadata.py"
+    if not script_path.exists():
+        raise unittest.SkipTest("release metadata script is not available in wheel-test environments")
     spec = importlib.util.spec_from_file_location("generate_release_metadata", script_path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
