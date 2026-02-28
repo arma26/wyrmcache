@@ -12,6 +12,12 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 - GitHub Actions workflow to run `make test-all` on push and pull request.
 - Release documentation in `RELEASE.md`.
 
+## [0.3.2] - 2026-02-28
+
+### Fixed
+- Fail fast before any workspace processing when configured `copy` or `move` destinations are unavailable.
+- Treat unsupported hard links on filesystems such as exFAT as a copy fallback during non-overwrite finalize.
+
 ## [0.3.1] - 2026-02-28
 
 ### Added

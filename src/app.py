@@ -6,6 +6,7 @@ from typing import Any
 
 from .config_loader import load_config_file, normalize_config
 from .core import PluginRegistry, run_job, run_typed_job
+from .job_types import job_type_for_config
 from .notifications import build_notification_sender
 from .otel import init_otel, run_span_ids, start_span
 from .plugins import register_plugins
@@ -53,6 +54,74 @@ def _run_workspace(
 def _import_workspace_assets(config: dict[str, Any], workspace_name: str, source_dir: str) -> int:
     _sync_runtime_bindings()
     return workspace_runtime._import_workspace_assets(config, workspace_name, source_dir)
+
+
+def _validate_destination_preflight(config: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    temp_root = config.get("temp_dir")
+    if not temp_root:
+        return errors
+
+    temp_root_abs = os.path.abspath(str(temp_root))
+    for workspace in config.get("workspaces", []):
+        if not _is_workspace_enabled(workspace):
+            continue
+        workspace_name = str(workspace.get("name", "workspace"))
+        output_dir = os.path.join(temp_root_abs, workspace_name)
+        for field_name in ("trigger", "jobs"):
+            for job in workspace.get(field_name, []):
+                if not job.get("enabled", True):
+                    continue
+                job_type = job_type_for_config(job)
+                if job_type not in {"copy", "move"}:
+                    continue
+                job_name = str(job.get("name", job_type))
+                dest_prefix = str(job.get("dest_dir", ".")).strip() or "."
+                try:
+                    resolved = _resolve_preflight_dest_root(output_dir, dest_prefix)
+                except ValueError as exc:
+                    errors.append(
+                        f"{workspace_name}/{job_name}: {exc}"
+                    )
+                    continue
+                create_dest_dir = bool(job.get("create_dest_dir", False))
+                if os.path.isabs(dest_prefix):
+                    target = resolved if not create_dest_dir else os.path.dirname(resolved)
+                else:
+                    target = temp_root_abs
+                if target is None:
+                    errors.append(
+                        f"{workspace_name}/{job_name}: destination unavailable "
+                        f"(resolved={resolved}, dest_dir={dest_prefix})"
+                    )
+                    continue
+                error = _validate_existing_directory(target)
+                if error:
+                    errors.append(
+                        f"{workspace_name}/{job_name}: destination unavailable "
+                        f"(resolved={resolved}, checked={target}): {error}"
+                    )
+    return errors
+
+
+def _resolve_preflight_dest_root(output_dir: str, dest_prefix: str) -> str:
+    output_dir_abs = os.path.abspath(output_dir)
+    if os.path.isabs(dest_prefix):
+        return os.path.abspath(dest_prefix)
+    dest_root = os.path.abspath(os.path.join(output_dir_abs, dest_prefix))
+    if os.path.commonpath([output_dir_abs, dest_root]) != output_dir_abs:
+        raise ValueError(f"resolved destination escapes output_dir: {dest_prefix}")
+    return dest_root
+
+
+def _validate_existing_directory(path: str) -> str | None:
+    if not os.path.exists(path):
+        return f"path does not exist: {path}"
+    if not os.path.isdir(path):
+        return f"path is not a directory: {path}"
+    if not os.access(path, os.W_OK | os.X_OK):
+        return f"path is not writable/executable: {path}"
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -130,6 +199,12 @@ def main(argv: list[str] | None = None) -> int:
         config = load_config_file(args.config)
     except ValueError as exc:
         print(_colorize(str(exc), "red"), file=sys.stderr)
+        return 2
+    destination_errors = _validate_destination_preflight(config)
+    if destination_errors:
+        print(_colorize("Destination preflight failed:", "red"), file=sys.stderr)
+        for error in destination_errors:
+            print(_colorize(f"- {error}", "red"), file=sys.stderr)
         return 2
     if args.import_assets:
         workspace_name, source_dir = args.import_assets

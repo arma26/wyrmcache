@@ -131,7 +131,7 @@ def atomic_replace(temp_path: str, final_path: str, overwrite: bool = False) -> 
         os.remove(temp_path)
         raise FileExistsError(f"Destination exists: {final_path}") from exc
     except OSError as exc:
-        if exc.errno == errno.EXDEV:
+        if exc.errno in {errno.EXDEV, errno.EOPNOTSUPP, errno.ENOTSUP}:
             try:
                 shutil.copy2(temp_path, final_path)
             except OSError as copy_exc:

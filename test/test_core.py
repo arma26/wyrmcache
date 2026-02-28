@@ -1,4 +1,5 @@
 import os
+import errno
 import stat
 import tempfile
 import unittest
@@ -59,6 +60,27 @@ class TestStateStore(LoggedTestCase):
             atomic_replace(temp_path, dest)
             with open(dest, "r", encoding="utf-8") as handle:
                 self.assertEqual(handle.read(), "data")
+
+    def test_atomic_replace_falls_back_when_hard_links_are_unsupported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = os.path.join(tmp, "file.txt")
+            temp_path = download_to_temp(dest, None, "job")
+            with open(temp_path, "w", encoding="utf-8") as handle:
+                handle.write("data")
+
+            original_link = os.link
+
+            def _link(src, dst):
+                if src == temp_path and dst == dest:
+                    raise OSError(errno.EOPNOTSUPP, "Operation not supported")
+                return original_link(src, dst)
+
+            with mock.patch("os.link", side_effect=_link):
+                atomic_replace(temp_path, dest)
+
+            with open(dest, "r", encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), "data")
+            self.assertFalse(os.path.exists(temp_path))
 
     def test_log_subprocess_command_uses_shell_quoting(self):
         with tempfile.TemporaryDirectory() as tmp:

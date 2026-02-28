@@ -789,6 +789,57 @@ class TestConfigFile(LoggedTestCase):
             self.assertEqual(mocked_run_job.call_count, 2)
             self.assertIn("Retrying job after failure (1/1)", stderr.getvalue())
 
+    def test_main_fails_preflight_for_missing_absolute_copy_destination(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing_mount = os.path.join(tmp, "missing-drive", "sync", "offgrid-data")
+            config_path = _write_config_file(
+                tmp,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - copy:\n"
+                    "          name: copy-docs\n"
+                    "          source_dir: repo-worktree\n"
+                    f"          dest_dir: {missing_mount}\n"
+                    "          create_dest_dir: true\n"
+                ),
+            )
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("src.app._run_workspace", side_effect=AssertionError("workspace should not run")):
+                with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                    exit_code = app_main(["--config", config_path])
+
+            self.assertEqual(exit_code, 2)
+            self.assertIn("Destination preflight failed", stderr.getvalue())
+            self.assertIn(missing_mount, stderr.getvalue())
+            self.assertIn("copy-docs", stderr.getvalue())
+
+    def test_main_fails_preflight_when_relative_copy_destination_has_no_existing_ancestor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing_temp_root = os.path.join(tmp, "offline-mount", "tmp")
+            config_path = _write_config_file(
+                tmp,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - copy:\n"
+                    "          name: copy-docs\n"
+                    "          source_dir: repo-worktree\n"
+                    "          dest_dir: dropbox-sync\n"
+                    "          create_dest_dir: true\n"
+                ),
+                global_extra_yaml=f"temp_dir: {missing_temp_root}\n",
+            )
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("src.app._run_workspace", side_effect=AssertionError("workspace should not run")):
+                with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                    exit_code = app_main(["--config", config_path])
+
+            self.assertEqual(exit_code, 2)
+            self.assertIn("Destination preflight failed", stderr.getvalue())
+            self.assertIn("dropbox-sync", stderr.getvalue())
+            self.assertIn(os.path.abspath(missing_temp_root), stderr.getvalue())
+
     def test_import_assets_applies_workspace_and_job_filters(self):
         with tempfile.TemporaryDirectory() as tmp:
             import_dir = os.path.join(tmp, "import")
