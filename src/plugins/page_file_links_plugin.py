@@ -50,8 +50,10 @@ class PageFileLinksPlugin(Plugin):
                 RemoteResource(
                     key=f"{job.get('name', self.name)}:{file_url}",
                     relative_path=relative_path,
-                    remote_version=file_url,
-                    local_version=None,
+                    remote_version=None,
+                    local_version=local_state.get("versions", {}).get(
+                        f"{job.get('name', self.name)}:{file_url}"
+                    ),
                     meta={"file_url": file_url},
                 )
             )

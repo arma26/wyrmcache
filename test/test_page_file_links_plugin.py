@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from src.core import StateStore
+from src.core import StateStore, latest_versioned_file, run_job
 from src.plugins.page_file_links_plugin import PageFileLinksPlugin
 from test.test_base import LoggedTestCase
 
@@ -24,6 +24,16 @@ class _FakeResponse:
 
     def __exit__(self, exc_type, exc, tb):
         return False
+
+
+def _find_download(root: str, filename: str) -> str | None:
+    direct = os.path.join(root, filename)
+    if os.path.exists(direct):
+        return direct
+    for dirpath, _, filenames in os.walk(root):
+        if filename in filenames:
+            return os.path.join(dirpath, filename)
+    return None
 
 
 class TestPageFileLinksPlugin(LoggedTestCase):
@@ -178,6 +188,113 @@ class TestPageFileLinksPlugin(LoggedTestCase):
                 plugin.list_resources(job, {"versions": {}})
 
         self.assertIn("guide.pdf", str(ctx.exception))
+
+    def test_matched_files_download_to_expected_relative_path(self):
+        plugin = PageFileLinksPlugin()
+        job = {
+            "name": "docs",
+            "plugin": "page_file_links",
+            "url": "https://example.com/downloads/",
+            "file_globs": ["guide.pdf"],
+            "dest_dir": "pdfs",
+        }
+        index_html = (
+            "<html><body>"
+            '<a href="guide.pdf">Guide</a>'
+            "</body></html>"
+        ).encode("utf-8")
+
+        def _urlopen(req, timeout=30):
+            _ = timeout
+            url = req.full_url if hasattr(req, "full_url") else req
+            if url == "https://example.com/downloads/":
+                return _FakeResponse(index_html)
+            return _FakeResponse(b"guide-content")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            downloads_dir = os.path.join(tmp, "downloads")
+            with mock.patch("urllib.request.urlopen", side_effect=_urlopen):
+                result = run_job(plugin, job, state, downloads_dir)
+
+            self.assertTrue(result.updated)
+            final_path = _find_download(
+                os.path.join(downloads_dir, "docs", "pdfs"),
+                "guide.pdf",
+            )
+            self.assertIsNotNone(final_path)
+
+    def test_unchanged_files_are_skipped_on_later_runs(self):
+        plugin = PageFileLinksPlugin()
+        job = {
+            "name": "docs",
+            "plugin": "page_file_links",
+            "url": "https://example.com/downloads/",
+            "file_globs": ["guide.pdf"],
+            "dest_dir": "pdfs",
+        }
+        index_html = (
+            "<html><body>"
+            '<a href="guide.pdf">Guide</a>'
+            "</body></html>"
+        ).encode("utf-8")
+
+        def _urlopen(req, timeout=30):
+            _ = timeout
+            url = req.full_url if hasattr(req, "full_url") else req
+            if url == "https://example.com/downloads/":
+                return _FakeResponse(index_html)
+            return _FakeResponse(b"guide-content")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            downloads_dir = os.path.join(tmp, "downloads")
+            with mock.patch("urllib.request.urlopen", side_effect=_urlopen):
+                first = run_job(plugin, job, state, downloads_dir)
+                second = run_job(plugin, job, state, downloads_dir)
+
+            self.assertTrue(first.updated)
+            self.assertFalse(second.updated)
+
+    def test_changed_content_for_same_basename_is_treated_as_updated(self):
+        plugin = PageFileLinksPlugin()
+        job = {
+            "name": "docs",
+            "plugin": "page_file_links",
+            "url": "https://example.com/downloads/",
+            "file_globs": ["guide.pdf"],
+            "dest_dir": "pdfs",
+        }
+        index_html = (
+            "<html><body>"
+            '<a href="guide.pdf">Guide</a>'
+            "</body></html>"
+        ).encode("utf-8")
+        file_payloads = [b"guide-v1", b"guide-v2"]
+
+        def _urlopen(req, timeout=30):
+            _ = timeout
+            url = req.full_url if hasattr(req, "full_url") else req
+            if url == "https://example.com/downloads/":
+                return _FakeResponse(index_html)
+            return _FakeResponse(file_payloads.pop(0))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            downloads_dir = os.path.join(tmp, "downloads")
+            with mock.patch("urllib.request.urlopen", side_effect=_urlopen):
+                first = run_job(plugin, job, state, downloads_dir)
+                second = run_job(plugin, job, state, downloads_dir)
+
+            self.assertTrue(first.updated)
+            self.assertTrue(second.updated)
+            final_path = latest_versioned_file(
+                os.path.join(downloads_dir, "docs", "pdfs"),
+                "guide.pdf",
+            )
+            self.assertIsNotNone(final_path)
+            with open(final_path, "rb") as handle:
+                self.assertEqual(handle.read(), b"guide-v2")
 
 
 if __name__ == "__main__":
