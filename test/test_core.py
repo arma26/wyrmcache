@@ -450,6 +450,52 @@ class TestStateStore(LoggedTestCase):
             self.assertEqual(result["status"], "ok")
             self.assertEqual(result["validated_path"], target_path)
 
+    def test_validate_manifest_file_resolves_relative_path_from_manifest_location(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            downloads_root = os.path.join(tmp, "downloads")
+            manifest_dir = os.path.join(downloads_root, "workspace", "1000", "zims")
+            os.makedirs(manifest_dir, exist_ok=True)
+            target_path = os.path.join(manifest_dir, "site.zim")
+            with open(target_path, "w", encoding="utf-8") as handle:
+                handle.write("data")
+            manifest_path = os.path.join(manifest_dir, "manifest-test.json")
+            with open(manifest_path, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "{\n"
+                    '  "relative_path": "zims/site.zim",\n'
+                    '  "final_path": "/stale/tmp/site.zim",\n'
+                    '  "content_md5": "8d777f385d3dfec8815d20f7496026dc"\n'
+                    "}\n"
+                )
+
+            result = validate_manifest_file(manifest_path, downloads_root)
+
+            self.assertEqual(result["status"], "ok")
+            self.assertEqual(result["validated_path"], target_path)
+
+    def test_validate_manifest_file_prefers_adjacent_asset_before_path_reconstruction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            downloads_root = os.path.join(tmp, "downloads")
+            manifest_dir = os.path.join(downloads_root, "workspace", "1000", "zims")
+            os.makedirs(manifest_dir, exist_ok=True)
+            target_path = os.path.join(manifest_dir, "site.zim")
+            with open(target_path, "w", encoding="utf-8") as handle:
+                handle.write("data")
+            manifest_path = os.path.join(manifest_dir, "manifest-test.json")
+            with open(manifest_path, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "{\n"
+                    '  "relative_path": "totally/wrong/site.zim",\n'
+                    '  "final_path": "/stale/tmp/site.zim",\n'
+                    '  "content_md5": "8d777f385d3dfec8815d20f7496026dc"\n'
+                    "}\n"
+                )
+
+            result = validate_manifest_file(manifest_path, downloads_root)
+
+            self.assertEqual(result["status"], "ok")
+            self.assertEqual(result["validated_path"], target_path)
+
     def test_run_job_cleans_temp_root_on_success(self):
         """Removes the job temp dir after a successful run."""
         class StaticPlugin(Plugin):

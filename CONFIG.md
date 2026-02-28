@@ -20,7 +20,7 @@ For inheritance/precedence behavior and scope exceptions, see [docs/SCOPES.md](d
   - Preview output is grouped by job and does not write state, manifests, or workspace epochs.
   - `--yes` routes matched local files through the normal finalize/state pipeline.
   - Ambiguous local matches fail before finalize.
-  - `--validate-downloads` is read-only and trusts each manifest's `final_path`.
+  - `--validate-downloads` is read-only and prefers sibling or `relative_path` resolution over legacy `final_path`.
 
 ## Variable interpolation
 
@@ -66,10 +66,12 @@ python -m src --config config.yaml --import-assets stackexchange-zims ~/Download
 ## Download validation behavior
 
 `--validate-downloads DOWNLOAD_DIR` recursively scans `DOWNLOAD_DIR` for `manifest-*.json`,
-loads `final_path` and `content_md5`, and validates the current file content hash.
+loads `content_md5`, and validates the current file content hash.
 
 - the command is read-only
-- `final_path` is trusted as recorded in the manifest
+- if the asset sits next to the manifest, that sibling file is validated first
+- otherwise `relative_path` is resolved from the manifest's location inside `DOWNLOAD_DIR`
+- `final_path` is only a fallback for older manifests without `relative_path`
 - success output is summary-only
 - failure output includes one line per invalid manifest plus the summary
 

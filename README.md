@@ -150,8 +150,13 @@ Imported files reuse the normal finalize path. That means successful imports wri
 same manifests, update the same plugin state/version keys, and participate in normal
 workspace promotion checks just like a network-backed run.
 
-`--validate-downloads` is read-only. It scans for `manifest-*.json`, trusts each
-manifest's `final_path`, verifies `content_md5`, prints a summary, and returns:
+`--validate-downloads` is read-only. It scans for `manifest-*.json`, verifies
+`content_md5`, prints a summary, and returns:
+
+- if the asset is adjacent to the manifest, validate that sibling file first
+- otherwise, if `relative_path` is present, resolve it from the manifest's location
+  inside the validated tree
+- otherwise, fall back to `final_path` for older manifests
 
 - `0` when all manifests validate
 - `1` when any manifest is missing, mismatched, or malformed

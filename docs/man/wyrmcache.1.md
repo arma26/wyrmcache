@@ -54,8 +54,9 @@ wyrmcache - versioned offline asset runner with plugin jobs
 : Approve and execute an import preview. Required for state-changing imports.
 
 **--validate-downloads** DOWNLOAD_DIR
-: Read-only manifest audit. Scans for `manifest-*.json`, trusts each recorded
-: `final_path`, validates `content_md5`, and exits non-zero on invalid results.
+: Read-only manifest audit. Scans for `manifest-*.json`, validates `content_md5`,
+: prefers an adjacent sibling asset, then `relative_path` resolved from the manifest
+: location, and only falls back to `final_path` for older manifests.
 
 **--man**
 : Print CLI manpage command and installed path, then exit.

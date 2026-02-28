@@ -165,7 +165,23 @@ def validate_manifest_file(path: str, validation_root: str | None = None) -> Dic
     validated_path = final_path
     display_path = final_path
     if validation_root and isinstance(relative_path, str) and relative_path:
-        validated_path = os.path.join(validation_root, relative_path)
+        rel_norm = os.path.normpath(relative_path)
+        manifest_dir = os.path.dirname(path)
+        adjacent_candidate = os.path.join(manifest_dir, os.path.basename(rel_norm))
+        if os.path.exists(adjacent_candidate):
+            validated_path = adjacent_candidate
+        else:
+            rel_dir = os.path.dirname(rel_norm)
+            base_dir = manifest_dir
+            if rel_dir not in {"", "."}:
+                depth = len([part for part in rel_dir.split(os.sep) if part and part != "."])
+                for _ in range(depth):
+                    base_dir = os.path.dirname(base_dir)
+            candidate_path = os.path.normpath(os.path.join(base_dir, rel_norm))
+            if os.path.commonpath([os.path.abspath(candidate_path), os.path.abspath(validation_root)]) == os.path.abspath(validation_root):
+                validated_path = candidate_path
+            else:
+                validated_path = os.path.join(validation_root, rel_norm)
         display_path = relative_path
     result["validated_path"] = validated_path
     result["display_path"] = display_path
