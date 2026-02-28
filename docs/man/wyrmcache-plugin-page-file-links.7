@@ -1,0 +1,119 @@
+.SH page_file_links plugin
+Reads one HTML page, matches direct file links by basename glob, and
+downloads each matched file as its own retained resource.
+.PP
+Use this when one page acts as a lightweight file index but you want
+every matched artifact, not just the newest one per glob and not a
+recursive crawl.
+.SS Good fits
+.IP \(bu 2
+PDF or ZIP listing pages with direct \f[CR]<a href=...>\f[R] links
+.IP \(bu 2
+docs portals that publish a small set of downloadable files from one
+landing page
+.IP \(bu 2
+additive archives where files may appear or disappear over time and
+older downloads should remain on disk
+.SS Required fields
+.IP \(bu 2
+\f[CR]plugin: page_file_links\f[R] or keyed job form
+\f[CR]page_file_links:\f[R]
+.IP \(bu 2
+\f[CR]url\f[R]
+.IP \(bu 2
+\f[CR]file_globs\f[R]
+.SS Optional fields
+.IP \(bu 2
+\f[CR]dest_dir\f[R]: relative output subdirectory for matched files
+.IP \(bu 2
+\f[CR]index_html_file\f[R]: local HTML snapshot to parse instead of
+fetching the live page
+.IP \(bu 2
+\f[CR]allow_no_matches\f[R]: default \f[CR]false\f[R]; if
+\f[CR]true\f[R], a no\-match page returns no resources instead of
+failing
+.IP \(bu 2
+\f[CR]stdout_log_path\f[R], \f[CR]stderr_log_path\f[R]:
+runtime\-provided job log destinations
+.SS Selection behavior
+.IP \(bu 2
+Parses \f[CR]<a href=...>\f[R] links from exactly one HTML page.
+.IP \(bu 2
+Resolves relative links against \f[CR]url\f[R].
+.IP \(bu 2
+Matches on basename only using \f[CR]file_globs\f[R].
+.IP \(bu 2
+Tracks every matched file as its own resource.
+.IP \(bu 2
+Rejects ambiguous basename collisions when two distinct URLs share the
+same basename.
+.IP \(bu 2
+If \f[CR]allow_no_matches\f[R] is \f[CR]false\f[R], a no\-match page
+fails the job.
+.SS Retention behavior
+\f[CR]page_file_links\f[R] is additive.
+It does not treat the page as a mirror.
+.IP \(bu 2
+A later page fetch does not delete previously downloaded files just
+because the page no longer links them.
+.IP \(bu 2
+When versioning is enabled, each basename gets its own version root so
+\f[CR]keep_versions\f[R] applies per file.
+.IP \(bu 2
+Unchanged files are skipped by the normal finalize/content\-hash path.
+.IP \(bu 2
+Changed content at the same resolved URL produces a new retained version
+for that file.
+.SS Example: retain selected PDFs from one page
+.IP
+.EX
+workspaces\f[B]:\f[R]
+  \f[B]\-\f[R] name\f[B]:\f[R] arxiv\-pdfs
+    jobs\f[B]:\f[R]
+      \f[B]\-\f[R] page_file_links\f[B]:\f[R]
+          name\f[B]:\f[R] selected\-pdfs
+          url\f[B]:\f[R] \(dqhttps://example.com/papers/index.html\(dq
+          file_globs\f[B]:\f[R]
+            \f[B]\-\f[R] \(dqpaper\-*.pdf\(dq
+            \f[B]\-\f[R] \(dqappendix\-*.pdf\(dq
+          dest_dir\f[B]:\f[R] pdfs
+          keep_versions\f[B]:\f[R] 2
+.EE
+.SS Example: parse a local HTML snapshot
+.IP
+.EX
+workspaces\f[B]:\f[R]
+  \f[B]\-\f[R] name\f[B]:\f[R] docs\-archive
+    jobs\f[B]:\f[R]
+      \f[B]\-\f[R] page_file_links\f[B]:\f[R]
+          name\f[B]:\f[R] docs\-page
+          url\f[B]:\f[R] \(dqhttps://example.com/downloads/index.html\(dq
+          index_html_file\f[B]:\f[R] \(dq/path/to/downloads\-index.html\(dq
+          file_globs\f[B]:\f[R]
+            \f[B]\-\f[R] \(dq*.pdf\(dq
+            \f[B]\-\f[R] \(dq*.zip\(dq
+          dest_dir\f[B]:\f[R] docs
+          allow_no_matches\f[B]:\f[R] true
+.EE
+.SS When to use this instead of related plugins
+.IP \(bu 2
+Use \f[CR]page_file_links\f[R] when one page contains direct file links
+and you want every matched file tracked separately.
+.IP \(bu 2
+Use \f[CR]file_repo_latest\f[R] when the upstream is an HTML directory
+listing and you only want the newest match per glob.
+.IP \(bu 2
+Use \f[CR]wget_crawler\f[R] when you need a recursive mirror rather than
+direct\-file selection.
+.SS Edge cases
+.IP \(bu 2
+\f[CR]dest_dir\f[R] must be relative.
+.IP \(bu 2
+\f[CR]file_globs\f[R] must normalize to at least one pattern.
+.IP \(bu 2
+Matching is by basename only; source subdirectories are not preserved.
+.IP \(bu 2
+Two distinct absolute URLs with the same basename are treated as
+ambiguous and fail.
+.IP \(bu 2
+The plugin has no delete phase for links removed from the page.

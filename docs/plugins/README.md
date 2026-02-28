@@ -8,6 +8,7 @@ are built in and are documented separately until the docs tree is reorganized.
 - [git](git.md)
 - [git_shallow_clone](git_shallow_clone.md)
 - [github_release](github_release.md)
+- [page_file_links](page_file_links.md)
 - [shell](shell.md)
 - [wget_crawler](wget_crawler.md)
 - [html_index_wget_tar](html_index_wget_tar.md)

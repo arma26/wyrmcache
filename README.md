@@ -17,6 +17,7 @@ Wyrmcache pulls files from the internet and keeps versioned, local snapshots so 
 - `github_release`: mirror release assets from GitHub repos.
 - `git`: clone/pull repositories for offline source snapshots.
 - `git_shallow_clone`: keep a shallow working tree updated for downstream file copy/move jobs.
+- `page_file_links`: read one HTML page, match direct file links by basename glob, and retain per-file history without deleting missing links.
 - `shell`: run commands and version their output as artifacts.
 - `wget_crawler`: recursively mirror web content for offline browsing.
 - `html_index_wget_tar`: pick newest matching index entry, download, and package selected outputs.
@@ -267,6 +268,40 @@ Selection behavior:
 - if you need a local frozen index for repeatable runs, set `index_html_file`
 
 See `docs/plugins/file_repo_latest.md` for full behavior and edge cases.
+
+## Practical workflow: retain PDFs from one listing page
+
+Use `page_file_links` when one HTML page contains direct links to downloadable files and
+you want additive, per-file retention instead of a full site crawl or a "latest per glob"
+selection.
+
+Example config:
+
+```yaml
+workspace_root: ./downloads
+state_dir: ./.state
+temp_dir: ./.state/tmp
+
+workspaces:
+  - name: arxiv-pdfs
+    jobs:
+      - page_file_links:
+          name: selected-pdfs
+          url: "https://example.com/papers/index.html"
+          file_globs:
+            - "paper-*.pdf"
+            - "appendix-*.pdf"
+          dest_dir: pdfs
+          keep_versions: 2
+```
+
+Behavior:
+- matches links by basename only after resolving relative URLs against the page URL
+- downloads every matched file, not just one "latest" file per glob
+- keeps per-file version history independently when versioning is enabled
+- does not delete prior files just because a later page load no longer links them
+
+See `docs/plugins/page_file_links.md` for the exact matching and retention semantics.
 
 ## Developer quick start (clone + test)
 

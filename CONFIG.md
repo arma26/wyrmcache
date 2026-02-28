@@ -451,6 +451,26 @@ selects the newest match per glob using the last-modified timestamp found in the
 listing context. This is useful for sources like Kiwix where each site publishes
 date-stamped files in a directory index and you only want the latest version per site.
 
+  # page_file_links plugin
+  - page_file_links:
+      name: docs-page
+      url: "https://example.com/downloads/index.html"
+      file_globs:
+        - "guide-*.pdf"
+        - "appendix-*.pdf"
+      # optional: local html snapshot to parse instead of fetching the live page
+      index_html_file: "/path/to/downloads-index.html"
+      # optional: allow no matches (default false)
+      allow_no_matches: false
+      # optional: subdir under output_dir for matched files
+      dest_dir: docs
+
+`page_file_links` parses one HTML page, resolves each `<a href=...>` against `url`,
+filters by basename using `file_globs`, and tracks every matched file as a separate
+resource. When versioning is enabled, each basename gets its own version root so
+`keep_versions` is applied per file instead of one matched file pruning another.
+Files that disappear from later page fetches are not deleted.
+
   # git plugin
   - name: git-job
     plugin: git
@@ -505,6 +525,7 @@ Detailed plugin docs:
 - curl: `docs/plugins/curl.md`
 - git: `docs/plugins/git.md`
 - github_release: `docs/plugins/github_release.md`
+- page_file_links: `docs/plugins/page_file_links.md`
 - shell: `docs/plugins/shell.md`
 - wget_crawler: `docs/plugins/wget_crawler.md`
 - html_index_wget_tar: `docs/plugins/html_index_wget_tar.md`
