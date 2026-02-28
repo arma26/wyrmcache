@@ -45,7 +45,7 @@ class PageFileLinksPlugin(Plugin):
 
         resources: List[RemoteResource] = []
         for basename, file_url in sorted(selected.items()):
-            relative_path = os.path.join(dest_dir, basename) if dest_dir else basename
+            relative_path = _resource_relative_path(job, dest_dir, basename)
             resources.append(
                 RemoteResource(
                     key=f"{job.get('name', self.name)}:{file_url}",
@@ -106,3 +106,17 @@ def _fetch_links(url: str, index_html_file: Optional[str]) -> List[str]:
     parser = _LinkParser()
     parser.feed(body)
     return parser.links
+
+
+def _resource_relative_path(
+    job: Dict[str, Any],
+    dest_dir: Optional[str],
+    basename: str,
+) -> str:
+    if job.get("keep_versions"):
+        if dest_dir:
+            return os.path.join(dest_dir, basename, basename)
+        return os.path.join(basename, basename)
+    if dest_dir:
+        return os.path.join(dest_dir, basename)
+    return basename

@@ -36,6 +36,14 @@ def _find_download(root: str, filename: str) -> str | None:
     return None
 
 
+def _epoch_dirs(root: str) -> list[str]:
+    if not os.path.isdir(root):
+        return []
+    return sorted(
+        name for name in os.listdir(root) if name.isdigit() and os.path.isdir(os.path.join(root, name))
+    )
+
+
 class TestPageFileLinksPlugin(LoggedTestCase):
     def test_matches_direct_file_links_from_page_by_basename_glob(self):
         plugin = PageFileLinksPlugin()
@@ -44,6 +52,7 @@ class TestPageFileLinksPlugin(LoggedTestCase):
             "url": "https://example.com/downloads/",
             "file_globs": ["*.pdf"],
             "dest_dir": "pdfs",
+            "keep_versions": 3,
         }
         index_html = (
             "<html><body>"
@@ -59,7 +68,10 @@ class TestPageFileLinksPlugin(LoggedTestCase):
             listing = plugin.list_resources(job, {"versions": {}})
 
         self.assertEqual(len(listing.resources), 1)
-        self.assertEqual(listing.resources[0].relative_path, os.path.join("pdfs", "guide.pdf"))
+        self.assertEqual(
+            listing.resources[0].relative_path,
+            os.path.join("pdfs", "guide.pdf", "guide.pdf"),
+        )
 
     def test_resolves_relative_links_against_page_url(self):
         plugin = PageFileLinksPlugin()
@@ -148,6 +160,7 @@ class TestPageFileLinksPlugin(LoggedTestCase):
             "url": "https://example.com/downloads/",
             "file_globs": ["guide.pdf"],
             "dest_dir": "pdfs",
+            "keep_versions": 3,
         }
         index_html = (
             "<html><body>"
@@ -164,7 +177,10 @@ class TestPageFileLinksPlugin(LoggedTestCase):
         self.assertEqual(len(listing.resources), 1)
         resource = listing.resources[0]
         self.assertEqual(resource.key, "docs:https://example.com/downloads/guide.pdf")
-        self.assertEqual(resource.relative_path, os.path.join("pdfs", "guide.pdf"))
+        self.assertEqual(
+            resource.relative_path,
+            os.path.join("pdfs", "guide.pdf", "guide.pdf"),
+        )
 
     def test_rejects_duplicate_basename_from_distinct_absolute_urls(self):
         plugin = PageFileLinksPlugin()
@@ -289,12 +305,67 @@ class TestPageFileLinksPlugin(LoggedTestCase):
             self.assertTrue(first.updated)
             self.assertTrue(second.updated)
             final_path = latest_versioned_file(
-                os.path.join(downloads_dir, "docs", "pdfs"),
+                os.path.join(downloads_dir, "docs", "pdfs", "guide.pdf"),
                 "guide.pdf",
             )
             self.assertIsNotNone(final_path)
             with open(final_path, "rb") as handle:
                 self.assertEqual(handle.read(), b"guide-v2")
+
+    def test_keep_versions_prunes_per_file_history(self):
+        plugin = PageFileLinksPlugin()
+        job = {
+            "name": "docs",
+            "plugin": "page_file_links",
+            "url": "https://example.com/downloads/",
+            "file_globs": ["*.pdf"],
+            "dest_dir": "pdfs",
+            "keep_versions": 2,
+        }
+        index_html = (
+            "<html><body>"
+            '<a href="alpha.pdf">Alpha</a>'
+            '<a href="beta.pdf">Beta</a>'
+            "</body></html>"
+        ).encode("utf-8")
+        alpha_payloads = [b"alpha-v1", b"alpha-v2", b"alpha-v3"]
+
+        def _urlopen(req, timeout=30):
+            _ = timeout
+            url = req.full_url if hasattr(req, "full_url") else req
+            if url == "https://example.com/downloads/":
+                return _FakeResponse(index_html)
+            if url.endswith("/alpha.pdf"):
+                return _FakeResponse(alpha_payloads.pop(0))
+            if url.endswith("/beta.pdf"):
+                return _FakeResponse(b"beta-v1")
+            raise AssertionError(f"unexpected url {url}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            downloads_dir = os.path.join(tmp, "downloads")
+            with mock.patch("urllib.request.urlopen", side_effect=_urlopen):
+                first = run_job(plugin, job, state, downloads_dir)
+                second = run_job(plugin, job, state, downloads_dir)
+                third = run_job(plugin, job, state, downloads_dir)
+
+            self.assertTrue(first.updated)
+            self.assertTrue(second.updated)
+            self.assertTrue(third.updated)
+
+            alpha_root = os.path.join(downloads_dir, "docs", "pdfs", "alpha.pdf")
+            beta_root = os.path.join(downloads_dir, "docs", "pdfs", "beta.pdf")
+            self.assertEqual(len(_epoch_dirs(alpha_root)), 2)
+            self.assertEqual(len(_epoch_dirs(beta_root)), 1)
+
+            latest_alpha = latest_versioned_file(alpha_root, "alpha.pdf")
+            latest_beta = latest_versioned_file(beta_root, "beta.pdf")
+            self.assertIsNotNone(latest_alpha)
+            self.assertIsNotNone(latest_beta)
+            with open(latest_alpha, "rb") as handle:
+                self.assertEqual(handle.read(), b"alpha-v3")
+            with open(latest_beta, "rb") as handle:
+                self.assertEqual(handle.read(), b"beta-v1")
 
 
 if __name__ == "__main__":
