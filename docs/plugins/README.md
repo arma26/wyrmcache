@@ -4,6 +4,7 @@ Plugins are for external integrations. Core side-effect jobs like `copy` and `mo
 are built in and are documented separately until the docs tree is reorganized.
 
 - [curl](curl.md)
+- [file_repo_latest](file_repo_latest.md)
 - [git](git.md)
 - [git_shallow_clone](git_shallow_clone.md)
 - [github_release](github_release.md)

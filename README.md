@@ -13,6 +13,7 @@ Wyrmcache pulls files from the internet and keeps versioned, local snapshots so 
 ## External Plugins At A Glance
 
 - `curl`: fetch files from direct URLs with change detection.
+- `file_repo_latest`: pick the newest matching files from an HTML file index such as a Kiwix repository page.
 - `github_release`: mirror release assets from GitHub repos.
 - `git`: clone/pull repositories for offline source snapshots.
 - `git_shallow_clone`: keep a shallow working tree updated for downstream file copy/move jobs.
@@ -190,6 +191,38 @@ Key file plugin options:
 - `link_policy: reject|follow` controls source symlink handling.
 - `transfer_mode: copy|hardlink` controls transfer semantics (`hardlink` on `move` only).
 - `metadata_policy: preserve|minimal` controls metadata copy behavior.
+
+## Practical workflow: keep latest Kiwix ZIMs per site
+
+Use `file_repo_latest` when the upstream is a plain HTML directory listing and you want the newest file
+per glob rather than a full mirror or a packaged archive step.
+
+Example config:
+
+```yaml
+workspace_root: ./downloads
+state_dir: ./.state
+temp_dir: ./.state/tmp
+
+workspaces:
+  - name: stackexchange-zims
+    jobs:
+      - file_repo_latest:
+          name: stackexchange-files
+          url: "https://download.kiwix.org/zim/stack_exchange/"
+          file_globs:
+            - "ai.stackexchange.com_en_all_*.zim"
+            - "ham.stackexchange.com_en_all_*.zim"
+            - "unix.stackexchange.com_en_all_*.zim"
+          dest_dir: zims
+```
+
+Selection behavior:
+- newest match wins per glob, based on the last-modified timestamp parsed from the index listing
+- unchanged files are skipped using version state
+- if you need a local frozen index for repeatable runs, set `index_html_file`
+
+See `docs/plugins/file_repo_latest.md` for full behavior and edge cases.
 
 ## Developer quick start (clone + test)
 

@@ -365,23 +365,30 @@ Each notification handler supports:
     dest: bundles/blender-release.tar
 
   # file_repo_latest plugin
-  - name: kiwix-latest
-    plugin: file_repo_latest
-    url: "https://download.kiwix.org/zim/stack_exchange/"
-    file_globs:
-      - "*.stackexchange.com_en_all_*.zim"
-    # optional: local html snapshot to avoid live index fetch
-    index_html_file: "/path/to/Index of _zim_stack_exchange.html"
-    # optional: allow no matches (default false)
-    allow_no_matches: false
-    # optional: custom user agent
-    user_agent: "Mozilla/5.0 ..."
-    # optional: DNS override for index curl and file download
-    resolve_ip: "1.1.1.1"
-    # optional: extra args for index curl (string or list)
-    curl_args: "--connect-timeout 5"
-    # optional: subdir under output_dir for flattened downloads
-    dest_dir: kiwix
+  - file_repo_latest:
+      name: kiwix-latest
+      url: "https://download.kiwix.org/zim/stack_exchange/"
+      file_globs:
+        - "ai.stackexchange.com_en_all_*.zim"
+        - "ham.stackexchange.com_en_all_*.zim"
+        - "unix.stackexchange.com_en_all_*.zim"
+      # optional: local html snapshot to avoid live index fetch
+      index_html_file: "/path/to/Index of _zim_stack_exchange.html"
+      # optional: allow no matches (default false)
+      allow_no_matches: false
+      # optional: custom user agent
+      user_agent: "Mozilla/5.0 ..."
+      # optional: DNS override for index curl and file download
+      resolve_ip: "1.1.1.1"
+      # optional: extra args for index curl (string or list)
+      curl_args: "--connect-timeout 5"
+      # optional: subdir under output_dir for flattened downloads
+      dest_dir: kiwix
+
+`file_repo_latest` parses an HTML file index, filters links by `file_globs`, and
+selects the newest match per glob using the last-modified timestamp found in the
+listing context. This is useful for sources like Kiwix where each site publishes
+date-stamped files in a directory index and you only want the latest version per site.
 
   # git plugin
   - name: git-job
