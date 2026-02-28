@@ -1067,14 +1067,14 @@ class TestConfigFile(LoggedTestCase):
                 handle.write("zip")
             with open(os.path.join(import_dir, "releases", "notes.txt"), "w", encoding="utf-8") as handle:
                 handle.write("txt")
-            with open(os.path.join(import_dir, "other", "other.zip"), "w", encoding="utf-8") as handle:
-                handle.write("zip")
+            with open(os.path.join(import_dir, "other", "other.txt"), "w", encoding="utf-8") as handle:
+                handle.write("txt")
 
             config_path = _write_config_file(
                 tmp,
                 workspace_extra_yaml=(
                     "    artifacts:\n"
-                    "      - releases/**/*.zip\n"
+                    "      - release-assets/**/*.zip\n"
                 ),
                 jobs_yaml=(
                     "    jobs:\n"
@@ -1095,6 +1095,7 @@ class TestConfigFile(LoggedTestCase):
                         "--import-assets",
                         WORKSPACE_NAME,
                         import_dir,
+                        "--yes",
                     ]
                 )
 
@@ -1107,10 +1108,10 @@ class TestConfigFile(LoggedTestCase):
             ]
             self.assertEqual(len(epochs), 1)
             epoch_dir = os.path.join(workspace_root, epochs[0])
-            self.assertTrue(os.path.exists(os.path.join(epoch_dir, "releases", "app.zip")))
-            self.assertFalse(os.path.exists(os.path.join(epoch_dir, "releases", "notes.txt")))
-            self.assertFalse(os.path.exists(os.path.join(epoch_dir, "other", "other.zip")))
-            self.assertIn("Summary: imported=1 skipped=2 errors=0", stdout.getvalue())
+            self.assertTrue(os.path.exists(os.path.join(epoch_dir, "release-assets", "app.zip")))
+            self.assertFalse(os.path.exists(os.path.join(epoch_dir, "release-assets", "notes.txt")))
+            self.assertFalse(os.path.exists(os.path.join(epoch_dir, "other", "other.txt")))
+            self.assertIn("Summary: imported=1", stdout.getvalue())
 
     def test_import_assets_workspace_not_found(self):
         with tempfile.TemporaryDirectory() as tmp:

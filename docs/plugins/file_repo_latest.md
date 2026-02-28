@@ -39,6 +39,16 @@ artifact per site or pattern without mirroring the whole repository.
 - Dedupes overlapping globs by filename.
 - Uses version state to skip unchanged files on later runs.
 
+## Local import support
+
+`--import-assets ... --yes` can seed `file_repo_latest` jobs from a local directory.
+
+- Local filenames are matched against `file_globs`.
+- Imported files keep the same resource key shape as normal runs:
+  `JOB_NAME:URL:FILENAME`
+- Imported file content is hashed for the remote version so unchanged seeds skip cleanly later.
+- If one `file_glob` matches multiple local files, import planning fails as ambiguous.
+
 If an entry has no parseable last-modified timestamp, it is ignored.
 
 ## Download behavior

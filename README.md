@@ -128,9 +128,17 @@ python -m src --config quickstart.yaml --debug-job-logs on-error
 # Validate config
 python -m src.config_check quickstart.yaml
 
-# Seed a workspace from local files (useful for large files / API limits)
+# Preview a local import into import-capable jobs
 python -m src --config quickstart.yaml --import-assets quickstart ./seed-assets
+
+# Execute the import after reviewing matches
+python -m src --config quickstart.yaml --import-assets quickstart ./seed-assets --yes
 ```
+
+`--import-assets` is dry-run by default. Current job-aware local import support covers
+`file_repo_latest` and `github_release`. The preview is grouped by job, and `--yes`
+is required before any state or workspace epoch changes are written. If a job would
+map multiple local files onto one import target, the import fails before finalize.
 
 ## Practical workflow: git docs to Dropbox
 

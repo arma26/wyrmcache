@@ -34,6 +34,15 @@ Downloads release assets from GitHub repository releases.
 - `plugin.timing.api.*`
 - `plugin.timing.download.*`
 
+## Local import support
+
+`--import-assets ... --yes` can seed `github_release` jobs from a local directory.
+
+- Local filenames are matched with the same `asset_regex` rules used for remote assets.
+- Imported files keep the same resource key shape as normal runs: `owner/repo:asset-name`
+- Imported files land in the same job-relative output path as a normal release download.
+- If multiple local files match the configured asset regex, import planning fails as ambiguous.
+
 ## Edge cases
 
 - `asset_regex` compile errors fail job setup.
@@ -45,4 +54,3 @@ Downloads release assets from GitHub repository releases.
 - `prerelease` and `draft` must be booleans.
 - `asset_regex` list entries must be strings.
 - `output: false` bypasses plugin transfer logic.
-

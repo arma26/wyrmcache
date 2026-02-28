@@ -10,8 +10,12 @@ For inheritance/precedence behavior and scope exceptions, see [docs/SCOPES.md](d
 - `--lock`: create a manual lockfile and exit without running jobs
 - `--unlock`: remove a manual lockfile and exit without running jobs
 - `--debug-job-logs {off,on-error,always}`: print per-job stdout/stderr logs to stderr
-- `--import-assets WORKSPACE SOURCE_DIR`: seed a workspace epoch from local files in `SOURCE_DIR` using workspace `artifacts` and job `asset_regex` filters
-  - Useful when you need to avoid upstream rate limits or repeated downloads of large assets.
+- `--import-assets WORKSPACE SOURCE_DIR`: preview a job-aware local import from `SOURCE_DIR`
+- `--yes`: execute a state-changing import action instead of the default dry-run preview
+  - `--import-assets` currently supports `file_repo_latest` and `github_release`.
+  - Preview output is grouped by job and does not write state, manifests, or workspace epochs.
+  - `--yes` routes matched local files through the normal finalize/state pipeline.
+  - Ambiguous local matches fail before finalize.
 
 ## Variable interpolation
 
@@ -23,6 +27,25 @@ Environment variables are merged with priority: job > workspace > global.
 
 `--config` must point to a single YAML file. The file contains required global
 settings and a list of workspaces.
+
+## Local import behavior
+
+`--import-assets WORKSPACE SOURCE_DIR` recursively scans `SOURCE_DIR` and asks each
+import-capable job in the target workspace to classify local files as if they were
+normal remote resources.
+
+- `file_repo_latest`: matches local filenames against `file_globs`
+- `github_release`: matches local filenames against `asset_regex`
+
+The import path is job-aware, not source-tree-aware. Imported files land in the same
+workspace-relative paths and use the same plugin state keys that normal runs use.
+
+Example:
+
+```bash
+python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads
+python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads --yes
+```
 
 ## Global config
 

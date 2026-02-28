@@ -6,7 +6,14 @@ import urllib.error
 import urllib.request
 from typing import Any, Dict, Optional
 
-from ..core import Plugin, RemoteResource, ResourceListing, _append_log
+from ..core import (
+    LocalImportCandidate,
+    PlannedImportResource,
+    Plugin,
+    RemoteResource,
+    ResourceListing,
+    _append_log,
+)
 from .common import record_timing
 
 
@@ -139,6 +146,48 @@ class GitHubReleasePlugin(Plugin):
             stdout_log_path,
             f"github_release download complete: asset={asset_name} bytes={total_bytes}",
         )
+
+
+def _plan_import_resources(
+    job: Dict[str, Any],
+    local_state: Dict[str, Any],
+    candidates: list[LocalImportCandidate],
+) -> list[PlannedImportResource]:
+    repo = _normalize_repo(job)
+    dest_dir = job.get("dest_dir") or "."
+    asset_patterns = _normalize_asset_patterns(job.get("asset_regex"))
+    versions = local_state.get("versions", {})
+    matched_candidates: list[LocalImportCandidate] = []
+    for candidate in candidates:
+        relative_path = os.path.join(dest_dir, candidate.filename)
+        if asset_patterns and not _matches_any_asset_pattern(
+            asset_patterns, candidate.filename, relative_path
+        ):
+            continue
+        matched_candidates.append(candidate)
+    if len(matched_candidates) > 1:
+        raise ValueError(
+            "ambiguous local matches for github_release asset_regex: "
+            + ", ".join(sorted(candidate.filename for candidate in matched_candidates))
+        )
+    planned: list[PlannedImportResource] = []
+    for candidate in matched_candidates:
+        relative_path = os.path.join(dest_dir, candidate.filename)
+        resource_key = f"{repo}:{candidate.filename}"
+        planned.append(
+            PlannedImportResource(
+                job=job,
+                job_type="github_release",
+                source_path=candidate.source_path,
+                resource=RemoteResource(
+                    key=resource_key,
+                    relative_path=relative_path,
+                    remote_version=str(int(os.path.getmtime(candidate.source_path))),
+                    local_version=versions.get(resource_key),
+                ),
+            )
+        )
+    return planned
 
 
 def _fetch_latest_release(

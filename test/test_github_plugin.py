@@ -4,8 +4,11 @@ import tempfile
 import unittest
 from unittest import mock
 
-from src.core import StateStore, run_job
-from src.plugins.github_release_plugin import GitHubReleasePlugin
+from src.core import LocalImportCandidate, StateStore, run_job
+from src.plugins.github_release_plugin import (
+    GitHubReleasePlugin,
+    _plan_import_resources,
+)
 from test.test_base import LoggedTestCase
 
 
@@ -42,6 +45,79 @@ def _find_download(root: str, relative_path: str) -> str:
 
 
 class TestGitHubReleasePlugin(LoggedTestCase):
+    def test_plan_import_resources_matches_local_assets_by_regex(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            zip_path = os.path.join(tmp, "tool.zip")
+            with open(zip_path, "w", encoding="utf-8") as handle:
+                handle.write("zip")
+            txt_path = os.path.join(tmp, "notes.txt")
+            with open(txt_path, "w", encoding="utf-8") as handle:
+                handle.write("txt")
+
+            job = {
+                "plugin": "github_release",
+                "name": "release-assets",
+                "repo": "owner/repo",
+                "dest_dir": "releases/owner-repo",
+                "asset_regex": r"\.zip$",
+            }
+            candidates = [
+                LocalImportCandidate(source_path=zip_path, filename="tool.zip"),
+                LocalImportCandidate(source_path=txt_path, filename="notes.txt"),
+            ]
+
+            planned = _plan_import_resources(job, {}, candidates)
+
+            self.assertEqual(len(planned), 1)
+            self.assertEqual(planned[0].resource.key, "owner/repo:tool.zip")
+            self.assertEqual(
+                planned[0].resource.relative_path,
+                os.path.join("releases/owner-repo", "tool.zip"),
+            )
+
+    def test_plan_import_resources_skips_non_matching_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            txt_path = os.path.join(tmp, "notes.txt")
+            with open(txt_path, "w", encoding="utf-8") as handle:
+                handle.write("txt")
+
+            job = {
+                "plugin": "github_release",
+                "repo": "owner/repo",
+                "asset_regex": r"\.zip$",
+            }
+            candidates = [
+                LocalImportCandidate(source_path=txt_path, filename="notes.txt"),
+            ]
+
+            planned = _plan_import_resources(job, {}, candidates)
+
+            self.assertEqual(planned, [])
+
+    def test_plan_import_resources_rejects_ambiguous_local_matches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first_path = os.path.join(tmp, "tool-linux.zip")
+            with open(first_path, "w", encoding="utf-8") as handle:
+                handle.write("linux")
+            second_path = os.path.join(tmp, "tool-macos.zip")
+            with open(second_path, "w", encoding="utf-8") as handle:
+                handle.write("macos")
+
+            job = {
+                "plugin": "github_release",
+                "repo": "owner/repo",
+                "asset_regex": r"\.zip$",
+            }
+            candidates = [
+                LocalImportCandidate(source_path=first_path, filename="tool-linux.zip"),
+                LocalImportCandidate(source_path=second_path, filename="tool-macos.zip"),
+            ]
+
+            with self.assertRaises(ValueError) as ctx:
+                _plan_import_resources(job, {}, candidates)
+
+            self.assertIn("ambiguous", str(ctx.exception).lower())
+
     def test_github_plugin_uses_releases_endpoint_for_prerelease(self):
         plugin = GitHubReleasePlugin()
         job = {

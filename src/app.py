@@ -51,9 +51,20 @@ def _run_workspace(
     return workspace_runtime._run_workspace(workspace, config, args, tracer)
 
 
-def _import_workspace_assets(config: dict[str, Any], workspace_name: str, source_dir: str) -> int:
+def _import_workspace_assets(
+    config: dict[str, Any],
+    workspace_name: str,
+    source_dir: str,
+    *,
+    execute: bool,
+) -> int:
     _sync_runtime_bindings()
-    return workspace_runtime._import_workspace_assets(config, workspace_name, source_dir)
+    return workspace_runtime._import_workspace_assets(
+        config,
+        workspace_name,
+        source_dir,
+        execute=execute,
+    )
 
 
 def _validate_destination_preflight(config: dict[str, Any]) -> list[str]:
@@ -162,6 +173,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Seed a workspace epoch from existing files in SOURCE_DIR",
     )
     parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="Execute destructive or state-changing import actions without dry-run preview",
+    )
+    parser.add_argument(
         "--man",
         action="store_true",
         help="Show CLI manpage location and usage, then exit",
@@ -208,7 +224,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.import_assets:
         workspace_name, source_dir = args.import_assets
-        return _import_workspace_assets(config, workspace_name, source_dir)
+        return _import_workspace_assets(
+            config,
+            workspace_name,
+            source_dir,
+            execute=args.yes,
+        )
 
     tracer = init_otel(config.get("otel", {}))
 

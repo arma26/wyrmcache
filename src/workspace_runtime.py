@@ -6,7 +6,16 @@ import sys
 import time
 from typing import Any, Dict, List
 
-from .core import PluginRegistry, StateStore, job_key_for_config, run_typed_job
+from .core import (
+    LocalImportCandidate,
+    PlannedImportResource,
+    PluginRegistry,
+    StateStore,
+    job_key_for_config,
+    resolve_job_config,
+    run_imported_resource,
+    run_typed_job,
+)
 from .job_types import job_name_for_config, job_type_for_config
 from .notifications import (
     AppriseNotificationPlugin,
@@ -15,6 +24,8 @@ from .notifications import (
 )
 from .otel import mark_span_error, start_span
 from .plugins import register_plugins
+from .plugins.file_repo_latest_plugin import _plan_import_resources as _plan_file_repo_imports
+from .plugins.github_release_plugin import _plan_import_resources as _plan_github_imports
 from .workspace_reporting import (
     _print_disabled_workspace_jobs,
     _print_job_table_header,
@@ -23,13 +34,10 @@ from .workspace_reporting import (
 from .workspace_helpers import (
     _archive_failed_workspace,
     _artifacts_changed,
-    _collect_artifact_matches,
-    _collect_job_asset_patterns,
     _colorize,
     _find_workspace,
     _iter_relative_files,
     _latest_epoch_dir,
-    _matches_import_filters,
     _next_epoch_dir,
     _print_job_logs,
     _promote_workspace,
@@ -573,29 +581,86 @@ def _prepare_import_stage_dir(
     return run_stage_dir
 
 
-def _copy_imported_assets(
+def _iter_import_candidates(source_dir: str) -> List[LocalImportCandidate]:
+    candidates: List[LocalImportCandidate] = []
+    for relpath in _iter_relative_files(source_dir):
+        source_path = os.path.join(source_dir, relpath)
+        candidates.append(
+            LocalImportCandidate(
+                source_path=source_path,
+                filename=os.path.basename(relpath),
+            )
+        )
+    return candidates
+
+
+def _planner_for_job_type(job_type: str):
+    planners = {
+        "file_repo_latest": _plan_file_repo_imports,
+        "github_release": _plan_github_imports,
+    }
+    return planners.get(job_type)
+
+
+def _plan_workspace_imports(
     *,
+    workspace: Dict[str, Any],
     source_dir: str,
     run_stage_dir: str,
-    artifact_matches: Dict[str, Any],
-    asset_patterns: List[Any],
-) -> tuple[int, int]:
-    imported = 0
-    skipped = 0
-    for relpath in _iter_relative_files(source_dir):
-        if not _matches_import_filters(
-            relpath,
-            artifact_matches,
-            asset_patterns,
-        ):
-            skipped += 1
+    temp_root: str,
+    log_root: str,
+    state: StateStore,
+) -> tuple[List[tuple[Dict[str, Any], List[PlannedImportResource]]], int]:
+    candidates = _iter_import_candidates(source_dir)
+    planned_jobs: List[tuple[Dict[str, Any], List[PlannedImportResource]]] = []
+    skipped_jobs = 0
+    import_capable_jobs = 0
+    for job in workspace.get("jobs", []):
+        if not _is_job_enabled(job):
+            skipped_jobs += 1
             continue
-        src_path = os.path.join(source_dir, relpath)
-        dest_path = os.path.join(run_stage_dir, relpath)
-        os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-        shutil.copy2(src_path, dest_path)
-        imported += 1
-    return imported, skipped
+        job_type = job_type_for_config(job)
+        if not job_type:
+            continue
+        planner = _planner_for_job_type(job_type)
+        if planner is None:
+            skipped_jobs += 1
+            continue
+        import_capable_jobs += 1
+        prepared_job, _ = _prepare_workspace_job_config(
+            job,
+            run_stage_dir=run_stage_dir,
+            temp_root=temp_root,
+            log_root=log_root,
+        )
+        job_config = resolve_job_config(prepared_job, run_stage_dir)
+        plugin_state = state.get_plugin_state(job_type)
+        planned = planner(job_config, plugin_state, candidates)
+        if planned:
+            planned_jobs.append((job_config, planned))
+    if import_capable_jobs == 0:
+        raise ValueError("Workspace has no import-capable jobs")
+    return planned_jobs, skipped_jobs
+
+
+def _print_import_preview(
+    *,
+    workspace_name: str,
+    planned_jobs: List[tuple[Dict[str, Any], List[PlannedImportResource]]],
+    skipped_jobs: int,
+) -> None:
+    print(f"Workspace: {workspace_name}", file=sys.stderr)
+    print("Import dry-run preview:")
+    total_matches = 0
+    for job_config, planned in planned_jobs:
+        print(f"- {job_name_for_config(job_config)}: {len(planned)} match(es)")
+        for planned_resource in planned:
+            print(
+                f"  {os.path.basename(planned_resource.source_path)} -> "
+                f"{planned_resource.resource.relative_path}"
+            )
+        total_matches += len(planned)
+    print(f"Summary: matched={total_matches} skipped_jobs={skipped_jobs} errors=0")
 
 
 def _promote_import_if_changed(
@@ -787,6 +852,8 @@ def _import_workspace_assets(
     config: Dict[str, Any],
     workspace_name: str,
     source_dir: str,
+    *,
+    execute: bool,
 ) -> int:
     workspace = _find_workspace(config.get("workspaces", []), workspace_name)
     if workspace is None:
@@ -798,8 +865,12 @@ def _import_workspace_assets(
 
     workspace_root = config.get("workspace_root")
     temp_root = config.get("temp_dir")
-    if not workspace_root or not temp_root:
-        print(_colorize("Config missing workspace_root or temp_dir", "red"), file=sys.stderr)
+    state_root = config.get("state_dir")
+    if not workspace_root or not temp_root or not state_root:
+        print(
+            _colorize("Config missing workspace_root, state_dir, or temp_dir", "red"),
+            file=sys.stderr,
+        )
         return 2
 
     workspace_base = os.path.join(workspace_root, workspace_name)
@@ -807,23 +878,52 @@ def _import_workspace_assets(
         temp_root=temp_root,
         workspace_name=workspace_name,
     )
-
     artifacts = workspace.get("artifacts", [])
-    asset_patterns = _collect_job_asset_patterns(workspace)
-    artifact_matches = _collect_artifact_matches(source_dir, artifacts)
+    state = StateStore(os.path.join(state_root, workspace_name, "state.json"))
+    state.load()
+    log_root = os.path.join(run_stage_dir, "logs")
+    os.makedirs(log_root, exist_ok=True)
+    registry = PluginRegistry()
+    register_plugins(registry)
     try:
-        imported, skipped = _copy_imported_assets(
+        planned_jobs, skipped_jobs = _plan_workspace_imports(
+            workspace=workspace,
             source_dir=source_dir,
             run_stage_dir=run_stage_dir,
-            artifact_matches=artifact_matches,
-            asset_patterns=asset_patterns,
+            temp_root=temp_root,
+            log_root=log_root,
+            state=state,
         )
-
-        print(f"Workspace: {workspace_name}", file=sys.stderr)
-        if imported == 0:
+        if not planned_jobs:
+            print(f"Workspace: {workspace_name}", file=sys.stderr)
             print(_colorize("No matching assets to import", "yellow"))
-            print(f"Summary: imported=0 skipped={skipped} errors=0")
+            print(f"Summary: matched=0 skipped_jobs={skipped_jobs} errors=0")
             return 0
+        if not execute:
+            _print_import_preview(
+                workspace_name=workspace_name,
+                planned_jobs=planned_jobs,
+                skipped_jobs=skipped_jobs,
+            )
+            return 0
+
+        imported = 0
+        print(f"Workspace: {workspace_name}", file=sys.stderr)
+        for job_config, planned_resources in planned_jobs:
+            plugin = registry.get(job_type_for_config(job_config) or "")
+            for planned in planned_resources:
+                result = run_imported_resource(
+                    plugin,
+                    PlannedImportResource(
+                        job=job_config,
+                        job_type=planned.job_type,
+                        source_path=planned.source_path,
+                        resource=planned.resource,
+                    ),
+                    state,
+                    run_stage_dir,
+                )
+                imported += result.changed
 
         promoted = _promote_import_if_changed(
             workspace_base=workspace_base,
@@ -832,11 +932,15 @@ def _import_workspace_assets(
         )
         if promoted is None:
             print("No artifact changes; skipping promotion.")
-            print(f"Summary: imported={imported} skipped={skipped} errors=0")
+            print(f"Summary: imported={imported} skipped_jobs={skipped_jobs} errors=0")
             return 0
 
+        state.save()
         print(f"Imported workspace epoch: {promoted}")
-        print(f"Summary: imported={imported} skipped={skipped} errors=0")
+        print(f"Summary: imported={imported} skipped_jobs={skipped_jobs} errors=0")
         return 0
+    except Exception as exc:
+        print(_colorize(str(exc), "red"), file=sys.stderr)
+        return 2
     finally:
         shutil.rmtree(run_stage_dir, ignore_errors=True)
