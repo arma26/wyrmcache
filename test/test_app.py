@@ -1184,6 +1184,105 @@ class TestConfigFile(LoggedTestCase):
             self.assertEqual(exit_code, 2)
             self.assertIn("Workspace not found: missing", stderr.getvalue())
 
+    def test_validate_downloads_reports_success_for_matching_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            download_dir = os.path.join(tmp, "downloads")
+            target_dir = os.path.join(download_dir, "job")
+            os.makedirs(target_dir, exist_ok=True)
+            final_path = os.path.join(target_dir, "file.txt")
+            with open(final_path, "w", encoding="utf-8") as handle:
+                handle.write("data")
+            manifest_path = os.path.join(target_dir, "manifest-test.json")
+            with open(manifest_path, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "{\n"
+                    f'  "final_path": "{final_path}",\n'
+                    '  "content_md5": "8d777f385d3dfec8815d20f7496026dc"\n'
+                    "}\n"
+                )
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(["--validate-downloads", download_dir])
+
+            self.assertEqual(exit_code, 0)
+            self.assertIn("Summary:", stdout.getvalue())
+            self.assertIn("ok=1", stdout.getvalue())
+            self.assertEqual(stderr.getvalue(), "")
+            self.assertNotIn("manifest-test.json", stdout.getvalue())
+
+    def test_validate_downloads_reports_missing_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            download_dir = os.path.join(tmp, "downloads")
+            target_dir = os.path.join(download_dir, "job")
+            os.makedirs(target_dir, exist_ok=True)
+            final_path = os.path.join(target_dir, "file.txt")
+            manifest_path = os.path.join(target_dir, "manifest-test.json")
+            with open(manifest_path, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "{\n"
+                    f'  "final_path": "{final_path}",\n'
+                    '  "content_md5": "8d777f385d3dfec8815d20f7496026dc"\n'
+                    "}\n"
+                )
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(["--validate-downloads", download_dir])
+
+            self.assertEqual(exit_code, 1)
+            self.assertIn("missing=1", stdout.getvalue())
+            self.assertIn("manifest-test.json", stdout.getvalue())
+            self.assertIn("missing", stdout.getvalue())
+
+    def test_validate_downloads_reports_hash_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            download_dir = os.path.join(tmp, "downloads")
+            target_dir = os.path.join(download_dir, "job")
+            os.makedirs(target_dir, exist_ok=True)
+            final_path = os.path.join(target_dir, "file.txt")
+            with open(final_path, "w", encoding="utf-8") as handle:
+                handle.write("data")
+            manifest_path = os.path.join(target_dir, "manifest-test.json")
+            with open(manifest_path, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "{\n"
+                    f'  "final_path": "{final_path}",\n'
+                    '  "content_md5": "00000000000000000000000000000000"\n'
+                    "}\n"
+                )
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(["--validate-downloads", download_dir])
+
+            self.assertEqual(exit_code, 1)
+            self.assertIn("mismatch=1", stdout.getvalue())
+            self.assertIn("manifest-test.json", stdout.getvalue())
+            self.assertIn("mismatch", stdout.getvalue())
+
+    def test_validate_downloads_reports_malformed_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            download_dir = os.path.join(tmp, "downloads")
+            target_dir = os.path.join(download_dir, "job")
+            os.makedirs(target_dir, exist_ok=True)
+            manifest_path = os.path.join(target_dir, "manifest-test.json")
+            with open(manifest_path, "w", encoding="utf-8") as handle:
+                handle.write("{ not-json }\n")
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(["--validate-downloads", download_dir])
+
+            self.assertEqual(exit_code, 1)
+            self.assertIn("malformed=1", stdout.getvalue())
+            self.assertIn("manifest-test.json", stdout.getvalue())
+            self.assertIn("malformed", stdout.getvalue())
+
 
 class TestLockfile(LoggedTestCase):
     def test_lock_creates_manual_lockfile(self):
