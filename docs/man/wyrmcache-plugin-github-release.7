@@ -52,6 +52,29 @@ payloads.
 \f[CR]plugin.timing.api.*\f[R]
 .IP \(bu 2
 \f[CR]plugin.timing.download.*\f[R]
+.SS Local import support
+\f[CR]\-\-import\-assets ... \-\-yes\f[R] can seed
+\f[CR]github_release\f[R] jobs from a local directory or a single local
+file path.
+.IP \(bu 2
+Local filenames are matched with the same \f[CR]asset_regex\f[R] rules
+used for remote assets.
+.IP \(bu 2
+Imported files keep the same resource key shape as normal runs:
+\f[CR]owner/repo:asset\-name\f[R]
+.IP \(bu 2
+Imported files land in the same job\-relative output path as a normal
+release download.
+.IP \(bu 2
+Unsupported jobs in the same workspace are ignored; only
+\f[CR]github_release\f[R] and \f[CR]file_repo_latest\f[R] currently
+classify local files.
+.IP \(bu 2
+If multiple local files match the configured asset regex, import
+planning fails as ambiguous.
+.IP \(bu 2
+Successful imports still write manifests and update normal plugin
+version state.
 .SS Edge cases
 .IP \(bu 2
 \f[CR]asset_regex\f[R] compile errors fail job setup.

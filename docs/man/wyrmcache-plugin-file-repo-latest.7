@@ -1,0 +1,149 @@
+.SH file_repo_latest plugin
+Selects the newest matching file per glob from an HTML file index and
+downloads only the selected files.
+.PP
+Use this when the upstream exposes a plain directory listing and you
+want the latest artifact per site or pattern without mirroring the whole
+repository.
+.SS Good fits
+.IP \(bu 2
+Kiwix repository pages such as
+\f[CR]https://download.kiwix.org/zim/stack_exchange/\f[R]
+.IP \(bu 2
+release buckets or archive pages rendered as HTML index listings
+.IP \(bu 2
+sources where filenames are date\-stamped and the listing includes a
+last\-modified timestamp
+.SS Required fields
+.IP \(bu 2
+\f[CR]plugin: file_repo_latest\f[R] or keyed job form
+\f[CR]file_repo_latest:\f[R]
+.IP \(bu 2
+\f[CR]url\f[R]
+.IP \(bu 2
+\f[CR]file_globs\f[R]
+.SS Optional fields
+.IP \(bu 2
+\f[CR]dest_dir\f[R]: relative output subdirectory for downloaded files
+.IP \(bu 2
+\f[CR]index_html_file\f[R]: local HTML snapshot to parse instead of
+fetching the live index
+.IP \(bu 2
+\f[CR]allow_no_matches\f[R]: default \f[CR]false\f[R]; if
+\f[CR]true\f[R], no\-match runs return no resources instead of failing
+.IP \(bu 2
+\f[CR]user_agent\f[R]: custom user agent for index fetches and direct
+downloads
+.IP \(bu 2
+\f[CR]resolve_ip\f[R]: force curl\-based fetch/download using a resolved
+IP for the index host
+.IP \(bu 2
+\f[CR]curl_args\f[R]: extra curl arguments for index fetches and
+curl\-backed downloads
+.IP \(bu 2
+\f[CR]env\f[R]: environment variables for curl subprocess execution
+.IP \(bu 2
+\f[CR]cwd\f[R]: working directory for curl subprocess execution
+.IP \(bu 2
+\f[CR]stdout_log_path\f[R], \f[CR]stderr_log_path\f[R]:
+runtime\-provided job log destinations
+.SS Selection behavior
+.IP \(bu 2
+Parses \f[CR]<a href=...>\f[R] links from the index HTML.
+.IP \(bu 2
+Extracts last\-modified timestamps from the surrounding listing text.
+.IP \(bu 2
+Filters candidate files by each entry in \f[CR]file_globs\f[R].
+.IP \(bu 2
+Selects the newest match per glob by parsed timestamp.
+.IP \(bu 2
+Dedupes overlapping globs by filename.
+.IP \(bu 2
+Uses version state to skip unchanged files on later runs.
+.SS Local import support
+\f[CR]\-\-import\-assets ... \-\-yes\f[R] can seed
+\f[CR]file_repo_latest\f[R] jobs from a local directory or a single
+local file path.
+.IP \(bu 2
+Local filenames are matched against \f[CR]file_globs\f[R].
+.IP \(bu 2
+Imported files keep the same resource key shape as normal runs:
+\f[CR]JOB_NAME:URL:FILENAME\f[R]
+.IP \(bu 2
+Unsupported jobs in the same workspace are ignored; only
+\f[CR]file_repo_latest\f[R] and \f[CR]github_release\f[R] currently
+classify local files.
+.IP \(bu 2
+Imported file content is hashed for the remote version so unchanged
+seeds skip cleanly later.
+.IP \(bu 2
+If one \f[CR]file_glob\f[R] matches multiple local files, import
+planning fails as ambiguous.
+.IP \(bu 2
+Successful imports still write manifests and update normal plugin
+version state.
+.PP
+If an entry has no parseable last\-modified timestamp, it is ignored.
+.SS Download behavior
+.IP \(bu 2
+Default path: \f[CR]urllib.request\f[R] for index fetch and file
+download.
+.IP \(bu 2
+If the index fetch returns HTTP 403, it falls back to curl for the index
+request.
+.IP \(bu 2
+If \f[CR]resolve_ip\f[R] is set, curl is used for both index fetch and
+file download so the request can be pinned to a specific IP.
+.SS Example: latest Kiwix ZIMs for selected Stack Exchange sites
+.IP
+.EX
+workspaces\f[B]:\f[R]
+  \f[B]\-\f[R] name\f[B]:\f[R] stackexchange\-zims
+    jobs\f[B]:\f[R]
+      \f[B]\-\f[R] file_repo_latest\f[B]:\f[R]
+          name\f[B]:\f[R] stackexchange\-files
+          url\f[B]:\f[R] \(dqhttps://download.kiwix.org/zim/stack_exchange/\(dq
+          file_globs\f[B]:\f[R]
+            \f[B]\-\f[R] \(dqai.stackexchange.com_en_all_*.zim\(dq
+            \f[B]\-\f[R] \(dqham.stackexchange.com_en_all_*.zim\(dq
+            \f[B]\-\f[R] \(dqunix.stackexchange.com_en_all_*.zim\(dq
+          dest_dir\f[B]:\f[R] zims
+.EE
+.SS Example: offline snapshot\-backed selection
+.IP
+.EX
+workspaces\f[B]:\f[R]
+  \f[B]\-\f[R] name\f[B]:\f[R] stackexchange\-zims
+    jobs\f[B]:\f[R]
+      \f[B]\-\f[R] file_repo_latest\f[B]:\f[R]
+          name\f[B]:\f[R] stackexchange\-files
+          url\f[B]:\f[R] \(dqhttps://download.kiwix.org/zim/stack_exchange/\(dq
+          file_globs\f[B]:\f[R]
+            \f[B]\-\f[R] \(dqai.stackexchange.com_en_all_*.zim\(dq
+          index_html_file\f[B]:\f[R] \(dq/path/to/Index of _zim_stack_exchange.html\(dq
+          dest_dir\f[B]:\f[R] zims
+.EE
+.SS When to use this instead of html_index_wget_tar
+.IP \(bu 2
+Use \f[CR]file_repo_latest\f[R] when you want direct files from a file
+index and each file should remain separate.
+.IP \(bu 2
+Use \f[CR]html_index_wget_tar\f[R] when you need to select a directory
+from an index, crawl/download multiple artifacts from inside it, and
+package the result into one tarball.
+.SS Edge cases
+.IP \(bu 2
+\f[CR]dest_dir\f[R] must be relative.
+.IP \(bu 2
+\f[CR]file_globs\f[R] must normalize to at least one pattern.
+.IP \(bu 2
+If nothing matches and \f[CR]allow_no_matches\f[R] is \f[CR]false\f[R],
+the job fails.
+.IP \(bu 2
+If nothing matches and \f[CR]allow_no_matches\f[R] is \f[CR]true\f[R],
+the job reports no resources.
+.IP \(bu 2
+Overlapping globs that resolve to the same newest filename only download
+once.
+.IP \(bu 2
+Relative links are resolved against \f[CR]url\f[R].

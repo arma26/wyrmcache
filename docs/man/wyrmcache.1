@@ -5,8 +5,9 @@ wyrmcache \- versioned offline asset runner with plugin jobs
 [\f[B]\(enallow\-multiple\-prunes\f[R]] [\f[B]\(enignore\-lockfile\f[R]]
 [\f[B]\(enlock\f[R] | \f[B]\(enunlock\f[R]]
 [\f[B]\(endebug\-job\-logs\f[R] off|on\-error|always]
-[\f[B]\(enimport\-assets\f[R] WORKSPACE SOURCE_DIR] [\f[B]\(enman\f[R]]
-[\f[B]\(enman\-config\f[R]]
+[\f[B]\(enimport\-assets\f[R] WORKSPACE SOURCE_DIR] [\f[B]\(enyes\f[R]]
+[\f[B]\(enpost\-import\-delete\f[R]] [\f[B]\(envalidate\-downloads\f[R]
+DOWNLOAD_DIR] [\f[B]\(enman\f[R]] [\f[B]\(enman\-config\f[R]]
 .SH DESCRIPTION
 \f[B]wyrmcache\f[R] executes workspace jobs, stages outputs, and
 promotes versioned epochs when configured artifacts change.
@@ -32,8 +33,27 @@ Remove a manual lockfile and exit.
 Print per\-job stdout/stderr logs to stderr.
 .TP
 \f[B]\(enimport\-assets\f[R] WORKSPACE SOURCE_DIR
-Import local files into workspace staging/promotion using artifact and
-asset filters.
+Preview a job\-aware local import.
+Supports \f[CR]file_repo_latest\f[R] and \f[CR]github_release\f[R].
+.TP
+\f[B]\(enyes\f[R]
+Approve and execute an import preview.
+Required for state\-changing imports.
+.TP
+\f[B]\(enpost\-import\-delete\f[R]
+After a successful approved import, remove only the matched source files
+that were
+actually imported.
+.TP
+\f[B]\(envalidate\-downloads\f[R] DOWNLOAD_DIR
+Read\-only manifest audit.
+Scans for \f[CR]manifest\-*.json\f[R], validates \f[CR]content_md5\f[R],
+prefers an adjacent sibling asset, then \f[CR]relative_path\f[R]
+resolved from the manifest
+location, only falls back to \f[CR]final_path\f[R] for older manifests,
+validates manifests
+concurrently, and prints one line per manifest result in sorted order by
+default.
 .TP
 \f[B]\(enman\f[R]
 Print CLI manpage command and installed path, then exit.
