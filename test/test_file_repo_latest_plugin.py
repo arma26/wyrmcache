@@ -1,0 +1,88 @@
+import os
+import tempfile
+import unittest
+from typing import Optional
+from unittest import mock
+
+from src.core import StateStore, run_job
+from src.plugins.file_repo_latest_plugin import FileRepoLatestPlugin
+from test.test_base import LoggedTestCase
+
+
+class _FakeResponse:
+    def __init__(self, body: bytes, status: int = 200):
+        self._body = body
+        self.status = status
+        self.headers = {}
+
+    def read(self, _size: int = -1) -> bytes:
+        body = self._body
+        self._body = b""
+        return body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+def _find_download(root: str, filename: str) -> Optional[str]:
+    direct = os.path.join(root, filename)
+    if os.path.exists(direct):
+        return direct
+    for dirpath, _, filenames in os.walk(root):
+        if filename in filenames:
+            return os.path.join(dirpath, filename)
+    return None
+
+
+class TestFileRepoLatestPlugin(LoggedTestCase):
+    def test_selects_newest_per_glob_and_dedupes(self):
+        plugin = FileRepoLatestPlugin()
+        job = {
+            "plugin": "file_repo_latest",
+            "url": "https://download.kiwix.org/zim/stack_exchange/",
+            "file_globs": [
+                "ai.stackexchange.com_en_all_*.zim",
+                "ai.stackexchange.com_en_all_2026-02.zim",
+            ],
+            "dest_dir": "zim",
+        }
+
+        index_html = (
+            "<html><body>"
+            '<a href="ai.stackexchange.com_en_all_2025-12.zim">'
+            "ai.stackexchange.com_en_all_2025-12.zim</a> 2025-12-12 10:07 99M\n"
+            '<a href="ai.stackexchange.com_en_all_2026-02.zim">'
+            "ai.stackexchange.com_en_all_2026-02.zim</a> 2026-02-01 21:20 100M\n"
+            "</body></html>"
+        ).encode("utf-8")
+
+        downloads = []
+
+        def _urlopen(req, timeout=30):
+            _ = timeout
+            url = req.full_url if hasattr(req, "full_url") else req
+            if url == "https://download.kiwix.org/zim/stack_exchange/":
+                return _FakeResponse(index_html)
+            downloads.append(url)
+            return _FakeResponse(b"payload")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            downloads_dir = os.path.join(tmp, "downloads")
+            with mock.patch("urllib.request.urlopen", side_effect=_urlopen):
+                result = run_job(plugin, job, state, downloads_dir)
+
+            self.assertTrue(result.updated)
+            self.assertEqual(len(downloads), 1)
+            self.assertTrue(downloads[0].endswith("ai.stackexchange.com_en_all_2026-02.zim"))
+            self.assertTrue(
+                os.path.exists(
+                    _find_download(
+                        os.path.join(downloads_dir, "file_repo_latest", "zim"),
+                        "ai.stackexchange.com_en_all_2026-02.zim",
+                    )
+                )
+            )
