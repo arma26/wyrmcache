@@ -142,7 +142,7 @@ def iter_manifest_paths(root: str) -> list[str]:
     return sorted(manifest_paths)
 
 
-def validate_manifest_file(path: str) -> Dict[str, Any]:
+def validate_manifest_file(path: str, validation_root: str | None = None) -> Dict[str, Any]:
     result: Dict[str, Any] = {
         "manifest_path": path,
         "status": "malformed",
@@ -155,17 +155,25 @@ def validate_manifest_file(path: str) -> Dict[str, Any]:
         return result
 
     final_path = data.get("final_path")
+    relative_path = data.get("relative_path")
     content_md5 = data.get("content_md5")
     if not isinstance(final_path, str) or not isinstance(content_md5, str):
         result["error"] = "manifest missing final_path or content_md5"
         return result
 
     result["final_path"] = final_path
-    if not os.path.exists(final_path):
+    validated_path = final_path
+    display_path = final_path
+    if validation_root and isinstance(relative_path, str) and relative_path:
+        validated_path = os.path.join(validation_root, relative_path)
+        display_path = relative_path
+    result["validated_path"] = validated_path
+    result["display_path"] = display_path
+    if not os.path.exists(validated_path):
         result["status"] = "missing"
         return result
 
-    actual_md5 = md5sum(final_path)
+    actual_md5 = md5sum(validated_path)
     result["actual_md5"] = actual_md5
     result["expected_md5"] = content_md5
     if actual_md5 != content_md5:

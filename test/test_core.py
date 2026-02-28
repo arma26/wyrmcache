@@ -428,6 +428,28 @@ class TestStateStore(LoggedTestCase):
 
             self.assertEqual(result["status"], "malformed")
 
+    def test_validate_manifest_file_prefers_relative_path_under_validation_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            downloads_root = os.path.join(tmp, "downloads")
+            os.makedirs(os.path.join(downloads_root, "job"), exist_ok=True)
+            target_path = os.path.join(downloads_root, "job", "file.txt")
+            with open(target_path, "w", encoding="utf-8") as handle:
+                handle.write("data")
+            manifest_path = os.path.join(downloads_root, "job", "manifest-test.json")
+            with open(manifest_path, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "{\n"
+                    '  "relative_path": "job/file.txt",\n'
+                    '  "final_path": "/stale/tmp/file.txt",\n'
+                    '  "content_md5": "8d777f385d3dfec8815d20f7496026dc"\n'
+                    "}\n"
+                )
+
+            result = validate_manifest_file(manifest_path, downloads_root)
+
+            self.assertEqual(result["status"], "ok")
+            self.assertEqual(result["validated_path"], target_path)
+
     def test_run_job_cleans_temp_root_on_success(self):
         """Removes the job temp dir after a successful run."""
         class StaticPlugin(Plugin):

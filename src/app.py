@@ -73,7 +73,7 @@ def _validate_downloads(download_dir: str) -> int:
         return 2
 
     manifest_paths = iter_manifest_paths(download_dir)
-    results = [validate_manifest_file(path) for path in manifest_paths]
+    results = [validate_manifest_file(path, download_dir) for path in manifest_paths]
     counts = {
         "ok": 0,
         "missing": 0,
@@ -88,7 +88,7 @@ def _validate_downloads(download_dir: str) -> int:
             continue
         print(
             f"{os.path.basename(result['manifest_path'])}: {result['status']} "
-            f"({result.get('final_path', 'no final_path')})"
+            f"({result.get('display_path', result.get('final_path', 'no final_path'))})"
         )
     print(
         "Summary: "

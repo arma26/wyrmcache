@@ -1237,6 +1237,30 @@ class TestConfigFile(LoggedTestCase):
             self.assertIn("manifest-test.json", stdout.getvalue())
             self.assertIn("missing", stdout.getvalue())
 
+    def test_validate_downloads_uses_relative_path_in_failure_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            download_dir = os.path.join(tmp, "downloads")
+            target_dir = os.path.join(download_dir, "job")
+            os.makedirs(target_dir, exist_ok=True)
+            manifest_path = os.path.join(target_dir, "manifest-test.json")
+            with open(manifest_path, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "{\n"
+                    '  "relative_path": "job/file.txt",\n'
+                    '  "final_path": "/stale/tmp/file.txt",\n'
+                    '  "content_md5": "8d777f385d3dfec8815d20f7496026dc"\n'
+                    "}\n"
+                )
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(["--validate-downloads", download_dir])
+
+            self.assertEqual(exit_code, 1)
+            self.assertIn("job/file.txt", stdout.getvalue())
+            self.assertNotIn("/stale/tmp/file.txt", stdout.getvalue())
+
     def test_validate_downloads_reports_hash_mismatch(self):
         with tempfile.TemporaryDirectory() as tmp:
             download_dir = os.path.join(tmp, "downloads")
