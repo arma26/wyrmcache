@@ -57,6 +57,7 @@ def _import_workspace_assets(
     source_dir: str,
     *,
     execute: bool,
+    post_import_delete: bool,
 ) -> int:
     _sync_runtime_bindings()
     return workspace_runtime._import_workspace_assets(
@@ -64,6 +65,7 @@ def _import_workspace_assets(
         workspace_name,
         source_dir,
         execute=execute,
+        post_import_delete=post_import_delete,
     )
 
 
@@ -218,6 +220,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Execute destructive or state-changing import actions without dry-run preview",
     )
     parser.add_argument(
+        "--post-import-delete",
+        action="store_true",
+        help="Remove successfully imported source files after an approved import run",
+    )
+    parser.add_argument(
         "--man",
         action="store_true",
         help="Show CLI manpage location and usage, then exit",
@@ -280,6 +287,7 @@ def main(argv: list[str] | None = None) -> int:
             workspace_name,
             source_dir,
             execute=args.yes,
+            post_import_delete=args.post_import_delete,
         )
 
     tracer = init_otel(config.get("otel", {}))

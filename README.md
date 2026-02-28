@@ -134,6 +134,9 @@ python -m src --config quickstart.yaml --import-assets quickstart ./seed-assets
 # Execute the import after reviewing matches
 python -m src --config quickstart.yaml --import-assets quickstart ./seed-assets --yes
 
+# Execute the import and delete matched source files afterward
+python -m src --config quickstart.yaml --import-assets quickstart ./seed-assets --yes --post-import-delete
+
 # Validate an existing download tree against stored manifests
 python -m src --validate-downloads ./downloads
 
@@ -145,6 +148,8 @@ is required before any state or workspace epoch changes are written. `SOURCE_DIR
 be a directory or a single file path. Unsupported job types are ignored during import
 planning. If no job in the workspace supports imports, the command fails. If a job
 would map multiple local files onto one import target, the import fails before finalize.
+`--post-import-delete` removes only successfully imported source files, and only after
+the import has been promoted successfully.
 
 Imported files reuse the normal finalize path. That means successful imports write the
 same manifests, update the same plugin state/version keys, and participate in normal

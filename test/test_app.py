@@ -902,6 +902,45 @@ class TestConfigFile(LoggedTestCase):
                 os.path.exists(os.path.join(tmp, "state", WORKSPACE_NAME, "state.json"))
             )
 
+    def test_import_assets_dry_run_mentions_post_import_delete_approval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            import_dir = os.path.join(tmp, "import")
+            os.makedirs(import_dir, exist_ok=True)
+            with open(os.path.join(import_dir, "tool.zip"), "w", encoding="utf-8") as handle:
+                handle.write("zip")
+
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    artifacts:\n"
+                    "      - release-assets/*.zip\n"
+                ),
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: release-assets\n"
+                    "        plugin: github_release\n"
+                    "        repo: owner/repo\n"
+                    "        asset_regex: '\\.zip$'\n"
+                ),
+            )
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(
+                    [
+                        "--config",
+                        config_path,
+                        "--import-assets",
+                        WORKSPACE_NAME,
+                        import_dir,
+                        "--post-import-delete",
+                    ]
+                )
+
+            self.assertEqual(exit_code, 0)
+            self.assertIn("--post-import-delete", stdout.getvalue())
+
     def test_import_assets_yes_imports_file_repo_latest_using_normal_job_state_keys(self):
         with tempfile.TemporaryDirectory() as tmp:
             import_dir = os.path.join(tmp, "import")
@@ -1066,6 +1105,51 @@ class TestConfigFile(LoggedTestCase):
                 "tool.zip",
             )
             self.assertTrue(os.path.exists(imported_path))
+
+    def test_import_assets_yes_can_post_import_delete_imported_source_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            import_dir = os.path.join(tmp, "import")
+            os.makedirs(import_dir, exist_ok=True)
+            matched_path = os.path.join(import_dir, "tool.zip")
+            with open(matched_path, "w", encoding="utf-8") as handle:
+                handle.write("zip")
+            unmatched_path = os.path.join(import_dir, "tool.txt")
+            with open(unmatched_path, "w", encoding="utf-8") as handle:
+                handle.write("txt")
+
+            config_path = _write_config_file(
+                tmp,
+                workspace_extra_yaml=(
+                    "    artifacts:\n"
+                    "      - release-assets/*.zip\n"
+                ),
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: release-assets\n"
+                    "        plugin: github_release\n"
+                    "        repo: owner/repo\n"
+                    "        asset_regex: '\\.zip$'\n"
+                ),
+            )
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(
+                    [
+                        "--config",
+                        config_path,
+                        "--import-assets",
+                        WORKSPACE_NAME,
+                        import_dir,
+                        "--yes",
+                        "--post-import-delete",
+                    ]
+                )
+
+            self.assertEqual(exit_code, 0)
+            self.assertFalse(os.path.exists(matched_path))
+            self.assertTrue(os.path.exists(unmatched_path))
 
     def test_import_assets_fails_on_ambiguous_match(self):
         with tempfile.TemporaryDirectory() as tmp:

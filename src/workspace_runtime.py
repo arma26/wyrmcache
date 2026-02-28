@@ -656,6 +656,7 @@ def _print_import_preview(
     workspace_name: str,
     planned_jobs: List[tuple[Dict[str, Any], List[PlannedImportResource]]],
     skipped_jobs: int,
+    post_import_delete: bool,
 ) -> None:
     print(f"Workspace: {workspace_name}", file=sys.stderr)
     print("Import dry-run preview:")
@@ -670,6 +671,19 @@ def _print_import_preview(
         total_matches += len(planned)
     print(f"Summary: matched={total_matches} skipped_jobs={skipped_jobs} errors=0")
     print("Re-run with --yes to approve and execute this import.")
+    if post_import_delete:
+        print("Re-run with --yes --post-import-delete to approve source-file deletion.")
+
+
+def _delete_import_sources(planned_jobs: List[tuple[Dict[str, Any], List[PlannedImportResource]]]) -> None:
+    deleted_paths: set[str] = set()
+    for _, planned_resources in planned_jobs:
+        for planned in planned_resources:
+            if planned.source_path in deleted_paths:
+                continue
+            if os.path.isfile(planned.source_path):
+                os.remove(planned.source_path)
+                deleted_paths.add(planned.source_path)
 
 
 def _promote_import_if_changed(
@@ -863,6 +877,7 @@ def _import_workspace_assets(
     source_dir: str,
     *,
     execute: bool,
+    post_import_delete: bool,
 ) -> int:
     workspace = _find_workspace(config.get("workspaces", []), workspace_name)
     if workspace is None:
@@ -916,6 +931,7 @@ def _import_workspace_assets(
                 workspace_name=workspace_name,
                 planned_jobs=planned_jobs,
                 skipped_jobs=skipped_jobs,
+                post_import_delete=post_import_delete,
             )
             return 0
 
@@ -948,6 +964,8 @@ def _import_workspace_assets(
             return 0
 
         state.save()
+        if post_import_delete:
+            _delete_import_sources(planned_jobs)
         print(f"Imported workspace epoch: {promoted}")
         print(f"Summary: imported={imported} skipped_jobs={skipped_jobs} errors=0")
         return 0

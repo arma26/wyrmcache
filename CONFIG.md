@@ -12,6 +12,7 @@ For inheritance/precedence behavior and scope exceptions, see [docs/SCOPES.md](d
 - `--debug-job-logs {off,on-error,always}`: print per-job stdout/stderr logs to stderr
 - `--import-assets WORKSPACE SOURCE_DIR`: preview a job-aware local import from `SOURCE_DIR`
 - `--yes`: execute a state-changing import action instead of the default dry-run preview
+- `--post-import-delete`: remove successfully imported source files after an approved import run
 - `--validate-downloads DOWNLOAD_DIR`: validate downloaded files against manifest content hashes
   - `--import-assets` currently supports `file_repo_latest` and `github_release`.
   - `SOURCE_DIR` may be a directory or a single file path.
@@ -19,6 +20,7 @@ For inheritance/precedence behavior and scope exceptions, see [docs/SCOPES.md](d
   - If the workspace has no import-capable jobs, import fails.
   - Preview output is grouped by job and does not write state, manifests, or workspace epochs.
   - `--yes` routes matched local files through the normal finalize/state pipeline.
+  - `--post-import-delete` only removes matched source files after a successful promoted import.
   - Ambiguous local matches fail before finalize.
   - `--validate-downloads` is read-only and prefers sibling or `relative_path` resolution over legacy `final_path`.
 
@@ -60,6 +62,7 @@ Example:
 ```bash
 python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads
 python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads --yes
+python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads --yes --post-import-delete
 python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads/app.zip --yes
 ```
 
