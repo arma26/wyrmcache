@@ -72,9 +72,14 @@ jobs:
           path: dist/*.whl
           if-no-files-found: error
 
+      - name: Generate release metadata
+        run: |
+          uv run python scripts/generate_release_metadata.py
+
       - name: Publish GitHub Release with wheel
         uses: softprops/action-gh-release@v2
         with:
+          name: wyrmcache ${{ github.ref_name }}
           tag_name: ${{ github.ref_name }}
-          generate_release_notes: true
+          body_path: dist/release-notes.md
           files: dist/*.whl
