@@ -12,6 +12,7 @@ For inheritance/precedence behavior and scope exceptions, see [docs/SCOPES.md](d
 - `--debug-job-logs {off,on-error,always}`: print per-job stdout/stderr logs to stderr
 - `--import-assets WORKSPACE SOURCE_DIR`: preview a job-aware local import from `SOURCE_DIR`
 - `--yes`: execute a state-changing import action instead of the default dry-run preview
+- `--validate-downloads DOWNLOAD_DIR`: validate downloaded files against manifest content hashes
   - `--import-assets` currently supports `file_repo_latest` and `github_release`.
   - `SOURCE_DIR` may be a directory or a single file path.
   - Unsupported job types are ignored during import planning.
@@ -19,6 +20,7 @@ For inheritance/precedence behavior and scope exceptions, see [docs/SCOPES.md](d
   - Preview output is grouped by job and does not write state, manifests, or workspace epochs.
   - `--yes` routes matched local files through the normal finalize/state pipeline.
   - Ambiguous local matches fail before finalize.
+  - `--validate-downloads` is read-only and trusts each manifest's `final_path`.
 
 ## Variable interpolation
 
@@ -59,6 +61,22 @@ Example:
 python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads
 python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads --yes
 python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads/app.zip --yes
+```
+
+## Download validation behavior
+
+`--validate-downloads DOWNLOAD_DIR` recursively scans `DOWNLOAD_DIR` for `manifest-*.json`,
+loads `final_path` and `content_md5`, and validates the current file content hash.
+
+- the command is read-only
+- `final_path` is trusted as recorded in the manifest
+- success output is summary-only
+- failure output includes one line per invalid manifest plus the summary
+
+Example:
+
+```bash
+python -m src --validate-downloads ./downloads
 ```
 
 ## Global config

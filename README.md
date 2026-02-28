@@ -134,6 +134,9 @@ python -m src --config quickstart.yaml --import-assets quickstart ./seed-assets
 # Execute the import after reviewing matches
 python -m src --config quickstart.yaml --import-assets quickstart ./seed-assets --yes
 
+# Validate an existing download tree against stored manifests
+python -m src --validate-downloads ./downloads
+
 ```
 
 `--import-assets` is dry-run by default. Current job-aware local import support covers
@@ -146,6 +149,13 @@ would map multiple local files onto one import target, the import fails before f
 Imported files reuse the normal finalize path. That means successful imports write the
 same manifests, update the same plugin state/version keys, and participate in normal
 workspace promotion checks just like a network-backed run.
+
+`--validate-downloads` is read-only. It scans for `manifest-*.json`, trusts each
+manifest's `final_path`, verifies `content_md5`, prints a summary, and returns:
+
+- `0` when all manifests validate
+- `1` when any manifest is missing, mismatched, or malformed
+- `2` when the requested download directory does not exist
 
 ## Practical workflow: git docs to Dropbox
 

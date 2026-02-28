@@ -19,6 +19,7 @@ wyrmcache - versioned offline asset runner with plugin jobs
 \[**--debug-job-logs** off\|on-error\|always\]
 \[**--import-assets** WORKSPACE SOURCE_DIR\]
 \[**--yes**\]
+\[**--validate-downloads** DOWNLOAD_DIR\]
 \[**--man**\]
 \[**--man-config**\]
 
@@ -51,6 +52,10 @@ wyrmcache - versioned offline asset runner with plugin jobs
 
 **--yes**
 : Approve and execute an import preview. Required for state-changing imports.
+
+**--validate-downloads** DOWNLOAD_DIR
+: Read-only manifest audit. Scans for `manifest-*.json`, trusts each recorded
+: `final_path`, validates `content_md5`, and exits non-zero on invalid results.
 
 **--man**
 : Print CLI manpage command and installed path, then exit.
