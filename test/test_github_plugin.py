@@ -482,6 +482,61 @@ class TestGitHubReleasePlugin(LoggedTestCase):
             self.assertEqual(plugin_state["etag"], '"etag"')
             self.assertTrue(result.updated)
 
+    def test_github_plugin_uses_authenticated_asset_api_url_when_token_present(self):
+        plugin = GitHubReleasePlugin()
+        job = {
+            "plugin": "github_release",
+            "repo": "owner/repo",
+            "asset_regex": "\\.zip$",
+            "dest_dir": "releases/owner-repo",
+        }
+
+        release_payload = {
+            "id": 10,
+            "assets": [
+                {
+                    "name": "tool.zip",
+                    "url": "https://api.github.com/repos/owner/repo/releases/assets/1",
+                    "updated_at": "2024-01-01T00:00:00Z",
+                    "browser_download_url": "https://example.com/tool.zip",
+                }
+            ],
+        }
+        seen_asset_request = {"url": None, "authorization": None, "accept": None}
+
+        def fake_urlopen(request, timeout=30):
+            url = request.full_url
+            if url.endswith("/releases/latest"):
+                body = json.dumps([release_payload]).encode("utf-8")
+                return FakeResponse(body, headers={"ETag": '"etag"'})
+            seen_asset_request["url"] = url
+            seen_asset_request["authorization"] = request.headers.get("Authorization")
+            seen_asset_request["accept"] = request.headers.get("Accept")
+            return FakeResponse(b"content")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            state.load()
+            downloads = os.path.join(tmp, "downloads")
+
+            with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "token-value"}, clear=False):
+                with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                    result = run_job(plugin, job, state, downloads)
+
+            self.assertTrue(result.updated)
+            self.assertEqual(
+                seen_asset_request["url"],
+                "https://api.github.com/repos/owner/repo/releases/assets/1",
+            )
+            self.assertEqual(
+                seen_asset_request["authorization"],
+                "Bearer token-value",
+            )
+            self.assertEqual(
+                seen_asset_request["accept"],
+                "application/octet-stream",
+            )
+
     def test_github_plugin_records_download_timing_fields(self):
         plugin = GitHubReleasePlugin()
         job = {

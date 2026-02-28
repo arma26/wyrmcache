@@ -61,6 +61,12 @@ def init_otel(config: Dict[str, Any]) -> Any | None:
             file=sys.stderr,
         )
         return None
+    try:
+        auto_load = importlib.import_module(
+            "opentelemetry.instrumentation.auto_instrumentation._load"
+        )
+    except ImportError:
+        auto_load = None
 
     try:
         if hasattr(distro, "configure_opentelemetry"):
@@ -74,6 +80,15 @@ def init_otel(config: Dict[str, Any]) -> Any | None:
                 file=sys.stderr,
             )
             return None
+        if auto_load is not None and hasattr(auto_load, "_load_configurators"):
+            try:
+                auto_load._load_configurators()
+            except Exception as exc:
+                print(
+                    f"OTel configurator setup failed: {exc}. "
+                    "Continuing with distro-only instrumentation.",
+                    file=sys.stderr,
+                )
     except Exception as exc:
         print(
             f"OTel enabled but initialization failed: {exc}. "

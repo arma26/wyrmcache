@@ -12,6 +12,12 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 - GitHub Actions workflow to run `make test-all` on push and pull request.
 - Release documentation in `RELEASE.md`.
 
+## [0.4.2] - 2026-03-01
+
+### Fixed
+- Authenticate `github_release` asset downloads with `GITHUB_TOKEN` when GitHub provides an asset API URL, so private release assets download reliably.
+- Install the OpenTelemetry SDK configurator during plain `wyrmcache` runs so wheel-installed CLI executions emit traces without requiring `opentelemetry-instrument`.
+
 ## [0.3.2] - 2026-02-28
 
 ### Fixed

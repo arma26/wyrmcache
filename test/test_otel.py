@@ -1,4 +1,5 @@
 import os
+import subprocess
 import sys
 import types
 from unittest import mock
@@ -201,6 +202,42 @@ class TestOtel(LoggedTestCase):
                 for call in mock_print.call_args_list
             )
         )
+
+    def test_init_otel_installs_sdk_provider_for_plain_process_runs(self):
+        env = os.environ.copy()
+        env.update(
+            {
+                "OTEL_TRACES_EXPORTER": "console",
+                "OTEL_LOGS_EXPORTER": "none",
+                "OTEL_METRICS_EXPORTER": "none",
+            }
+        )
+        script = """
+from opentelemetry import trace
+from src import otel
+
+tracer = otel.init_otel(
+    {
+        "enabled": True,
+        "service_name": "wyrmcache-test",
+        "instrument_logging": False,
+    }
+)
+provider = trace.get_tracer_provider()
+print(type(provider).__name__)
+print(type(tracer).__name__ if tracer is not None else "None")
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=True,
+        )
+        lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        self.assertGreaterEqual(len(lines), 2)
+        self.assertNotEqual(lines[0], "ProxyTracerProvider")
+        self.assertNotEqual(lines[1], "ProxyTracer")
 
     def test_run_span_ids_formats_trace_and_span(self):
         class FakeSpanContext:

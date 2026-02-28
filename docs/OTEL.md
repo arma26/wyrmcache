@@ -53,9 +53,25 @@ Load it before running:
 source .env.local
 ```
 
-## 4) Run with the OTel launcher
+## 4) Run with Wyrmcache's built-in OTel setup
 
-Use `opentelemetry-instrument` for instrumented runs:
+Plain `wyrmcache` and `python -m src` runs can emit Wyrmcache spans directly when
+`otel.enabled: true` is set and the OTel dependencies are installed:
+
+```bash
+./.venv/bin/wyrmcache --config config.yaml
+```
+
+or
+
+```bash
+python -m src --config config.yaml
+```
+
+## 5) Run with the OTel launcher when you need broader auto-instrumentation
+
+Use `opentelemetry-instrument` if you also want launcher-style instrumentation for
+supported third-party libraries in the same process:
 
 ```bash
 UV_CACHE_DIR=./.uv-cache uv run opentelemetry-instrument python -m src --config config.yaml
@@ -67,7 +83,7 @@ Example with debug logs:
 UV_CACHE_DIR=./.uv-cache uv run opentelemetry-instrument python -m src --config ../config/00-workspace.yaml --debug-job-logs on-error 2>&1
 ```
 
-## 5) What spans are emitted
+## 6) What spans are emitted
 
 When enabled, Wyrmcache emits internal spans for:
 
@@ -81,4 +97,6 @@ Common attributes include workspace/job names, update counts, and exit codes.
 
 - If OTel is enabled but core OTel deps are missing, Wyrmcache warns and continues without instrumentation.
 - If logging instrumentation deps are missing, Wyrmcache warns and continues with tracing enabled.
+- If you installed a wheel before changing local source, reinstall the wheel before
+  expecting the installed `wyrmcache` entrypoint to pick up the new OTel behavior.
 - If `uv run` hits cache permission issues, set `UV_CACHE_DIR=./.uv-cache`.

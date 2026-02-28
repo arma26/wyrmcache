@@ -17,6 +17,18 @@ from ..core import (
 from .common import record_timing
 
 
+def _github_headers(*, accept: Optional[str] = None) -> Dict[str, str]:
+    headers = {
+        "User-Agent": "wyrmcache",
+    }
+    if accept:
+        headers["Accept"] = accept
+    token = os.getenv("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
 class GitHubReleasePlugin(Plugin):
     name = "github_release"
 
@@ -86,6 +98,7 @@ class GitHubReleasePlugin(Plugin):
                     local_version=versions.get(resource_key),
                     meta={
                         "url": url,
+                        "api_url": asset.get("url"),
                         "asset_name": name,
                         "otel_timings": {},
                         "stdout_log_path": stdout_log_path,
@@ -105,7 +118,8 @@ class GitHubReleasePlugin(Plugin):
         )
 
     def fetch(self, resource: RemoteResource, temp_path: str) -> None:
-        url = resource.meta["url"]
+        token = os.getenv("GITHUB_TOKEN")
+        url = resource.meta.get("api_url") if token and resource.meta.get("api_url") else resource.meta["url"]
         asset_name = resource.meta.get("asset_name", "asset")
         stdout_log_path = resource.meta.get("stdout_log_path")
         stderr_log_path = resource.meta.get("stderr_log_path")
@@ -113,7 +127,8 @@ class GitHubReleasePlugin(Plugin):
             stdout_log_path,
             f"github_release download start: asset={asset_name} url={url}",
         )
-        request = urllib.request.Request(url, headers={"User-Agent": "wyrmcache"})
+        accept = "application/octet-stream" if url == resource.meta.get("api_url") else None
+        request = urllib.request.Request(url, headers=_github_headers(accept=accept))
         total_bytes = 0
         started = time.perf_counter()
         try:
@@ -204,13 +219,7 @@ def _fetch_latest_release(
     else:
         url = f"https://api.github.com/repos/{repo}/releases"
     _append_log(stdout_log_path, f"github_release API endpoint: {url}")
-    headers = {
-        "Accept": "application/vnd.github+json",
-        "User-Agent": "wyrmcache",
-    }
-    token = os.getenv("GITHUB_TOKEN")
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
+    headers = _github_headers(accept="application/vnd.github+json")
     if etag:
         headers["If-None-Match"] = etag
 
