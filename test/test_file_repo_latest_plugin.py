@@ -146,3 +146,28 @@ class TestFileRepoLatestPlugin(LoggedTestCase):
             self.assertEqual(
                 downloads, ["https://download.kiwix.org/zim/stack_exchange/a.zim"]
             )
+
+    def test_snapshot_index_file_if_present(self):
+        snapshot = os.path.expanduser(
+            "~/hs/tmp/2026-02-24/Index of _zim_stack_exchange.html"
+        )
+        if not os.path.exists(snapshot):
+            self.skipTest("snapshot file not available")
+        plugin = FileRepoLatestPlugin()
+        job = {
+            "plugin": "file_repo_latest",
+            "url": "https://download.kiwix.org/zim/stack_exchange/",
+            "file_globs": ["*.zim"],
+            "index_html_file": snapshot,
+            "allow_no_matches": True,
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            downloads_dir = os.path.join(tmp, "downloads")
+            with mock.patch(
+                "urllib.request.urlopen", return_value=_FakeResponse(b"payload")
+            ):
+                result = run_job(plugin, job, state, downloads_dir)
+
+        self.assertTrue(result.updated)
