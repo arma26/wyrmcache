@@ -12,6 +12,13 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 - GitHub Actions workflow to run `make test-all` on push and pull request.
 - Release documentation in `RELEASE.md`.
 
+## [0.3.1] - 2026-02-28
+
+### Added
+- `file_repo_latest` plugin for selecting and downloading the newest matching files from HTML index listings such as Kiwix repository pages.
+- Config reference and plugin registration for `file_repo_latest`.
+- Scenario coverage for latest-per-glob selection, no-match handling, missing timestamp skips, and snapshot-backed index parsing.
+
 ## [0.3.0] - 2026-02-27
 
 ### Changed
