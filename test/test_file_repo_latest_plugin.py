@@ -86,3 +86,27 @@ class TestFileRepoLatestPlugin(LoggedTestCase):
                     )
                 )
             )
+
+    def test_allow_no_matches(self):
+        plugin = FileRepoLatestPlugin()
+        job = {
+            "plugin": "file_repo_latest",
+            "url": "https://download.kiwix.org/zim/stack_exchange/",
+            "file_globs": ["missing-*.zim"],
+            "allow_no_matches": True,
+        }
+
+        index_html = "<html><body></body></html>".encode("utf-8")
+
+        def _urlopen(req, timeout=30):
+            _ = timeout
+            return _FakeResponse(index_html)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateStore(os.path.join(tmp, "state.json"))
+            downloads_dir = os.path.join(tmp, "downloads")
+            with mock.patch("urllib.request.urlopen", side_effect=_urlopen):
+                result = run_job(plugin, job, state, downloads_dir)
+
+            self.assertFalse(result.updated)
+            self.assertEqual(result.message, "no resources")
