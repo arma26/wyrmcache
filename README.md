@@ -133,12 +133,19 @@ python -m src --config quickstart.yaml --import-assets quickstart ./seed-assets
 
 # Execute the import after reviewing matches
 python -m src --config quickstart.yaml --import-assets quickstart ./seed-assets --yes
+
 ```
 
 `--import-assets` is dry-run by default. Current job-aware local import support covers
 `file_repo_latest` and `github_release`. The preview is grouped by job, and `--yes`
-is required before any state or workspace epoch changes are written. If a job would
-map multiple local files onto one import target, the import fails before finalize.
+is required before any state or workspace epoch changes are written. `SOURCE_DIR` may
+be a directory or a single file path. Unsupported job types are ignored during import
+planning. If no job in the workspace supports imports, the command fails. If a job
+would map multiple local files onto one import target, the import fails before finalize.
+
+Imported files reuse the normal finalize path. That means successful imports write the
+same manifests, update the same plugin state/version keys, and participate in normal
+workspace promotion checks just like a network-backed run.
 
 ## Practical workflow: git docs to Dropbox
 

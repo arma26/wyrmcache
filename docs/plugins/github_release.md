@@ -36,12 +36,16 @@ Downloads release assets from GitHub repository releases.
 
 ## Local import support
 
-`--import-assets ... --yes` can seed `github_release` jobs from a local directory.
+`--import-assets ... --yes` can seed `github_release` jobs from a local directory or
+a single local file path.
 
 - Local filenames are matched with the same `asset_regex` rules used for remote assets.
 - Imported files keep the same resource key shape as normal runs: `owner/repo:asset-name`
 - Imported files land in the same job-relative output path as a normal release download.
+- Unsupported jobs in the same workspace are ignored; only `github_release` and
+  `file_repo_latest` currently classify local files.
 - If multiple local files match the configured asset regex, import planning fails as ambiguous.
+- Successful imports still write manifests and update normal plugin version state.
 
 ## Edge cases
 

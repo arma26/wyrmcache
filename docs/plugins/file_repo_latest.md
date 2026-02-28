@@ -41,13 +41,17 @@ artifact per site or pattern without mirroring the whole repository.
 
 ## Local import support
 
-`--import-assets ... --yes` can seed `file_repo_latest` jobs from a local directory.
+`--import-assets ... --yes` can seed `file_repo_latest` jobs from a local directory or
+a single local file path.
 
 - Local filenames are matched against `file_globs`.
 - Imported files keep the same resource key shape as normal runs:
   `JOB_NAME:URL:FILENAME`
+- Unsupported jobs in the same workspace are ignored; only `file_repo_latest` and
+  `github_release` currently classify local files.
 - Imported file content is hashed for the remote version so unchanged seeds skip cleanly later.
 - If one `file_glob` matches multiple local files, import planning fails as ambiguous.
+- Successful imports still write manifests and update normal plugin version state.
 
 If an entry has no parseable last-modified timestamp, it is ignored.
 

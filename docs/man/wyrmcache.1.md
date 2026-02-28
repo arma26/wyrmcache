@@ -18,6 +18,7 @@ wyrmcache - versioned offline asset runner with plugin jobs
 \[**--lock** \| **--unlock**\]
 \[**--debug-job-logs** off\|on-error\|always\]
 \[**--import-assets** WORKSPACE SOURCE_DIR\]
+\[**--yes**\]
 \[**--man**\]
 \[**--man-config**\]
 
@@ -46,7 +47,10 @@ wyrmcache - versioned offline asset runner with plugin jobs
 : Print per-job stdout/stderr logs to stderr.
 
 **--import-assets** WORKSPACE SOURCE_DIR
-: Import local files into workspace staging/promotion using artifact and asset filters.
+: Preview a job-aware local import. Supports `file_repo_latest` and `github_release`.
+
+**--yes**
+: Approve and execute an import preview. Required for state-changing imports.
 
 **--man**
 : Print CLI manpage command and installed path, then exit.

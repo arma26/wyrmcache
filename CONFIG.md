@@ -13,6 +13,9 @@ For inheritance/precedence behavior and scope exceptions, see [docs/SCOPES.md](d
 - `--import-assets WORKSPACE SOURCE_DIR`: preview a job-aware local import from `SOURCE_DIR`
 - `--yes`: execute a state-changing import action instead of the default dry-run preview
   - `--import-assets` currently supports `file_repo_latest` and `github_release`.
+  - `SOURCE_DIR` may be a directory or a single file path.
+  - Unsupported job types are ignored during import planning.
+  - If the workspace has no import-capable jobs, import fails.
   - Preview output is grouped by job and does not write state, manifests, or workspace epochs.
   - `--yes` routes matched local files through the normal finalize/state pipeline.
   - Ambiguous local matches fail before finalize.
@@ -30,21 +33,32 @@ settings and a list of workspaces.
 
 ## Local import behavior
 
-`--import-assets WORKSPACE SOURCE_DIR` recursively scans `SOURCE_DIR` and asks each
-import-capable job in the target workspace to classify local files as if they were
-normal remote resources.
+`--import-assets WORKSPACE SOURCE_DIR` walks a source directory, or treats a single
+source file as one candidate, and asks each import-capable job in the target workspace
+to classify local files as if they were normal remote resources.
 
 - `file_repo_latest`: matches local filenames against `file_globs`
 - `github_release`: matches local filenames against `asset_regex`
+- all other job types: currently ignored for import planning
 
 The import path is job-aware, not source-tree-aware. Imported files land in the same
 workspace-relative paths and use the same plugin state keys that normal runs use.
+Successful imports also write the same manifests and version state updates that normal
+runs would write.
+
+Current limitations:
+
+- only `file_repo_latest` and `github_release` can classify local files
+- filename matching is selector-based; source subdirectories are not preserved unless the
+  selected job would normally produce them
+- ambiguity is fatal; the importer does not prompt for tie-breaking
 
 Example:
 
 ```bash
 python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads
 python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads --yes
+python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads/app.zip --yes
 ```
 
 ## Global config
