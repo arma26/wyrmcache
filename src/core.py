@@ -556,6 +556,8 @@ def run_imported_resource(
     plugin_state = state.get_plugin_state(plugin.name)
     versions = dict(plugin_state.get("versions", {}))
     resource = planned.resource
+    if resource.remote_version is None:
+        resource.remote_version = md5sum(planned.source_path)
     local_version = resource.local_version or versions.get(resource.key)
     try:
         updated_flag, skipped_flag, _, _ = _materialize_resource(

@@ -83,6 +83,7 @@ class TestFileRepoLatestPlugin(LoggedTestCase):
                 planned[0].resource.relative_path,
                 os.path.join("zim", "ai.stackexchange.com_en_all_2026-02.zim"),
             )
+            self.assertIsNone(planned[0].resource.remote_version)
 
     def test_plan_import_resources_dedupes_overlapping_globs(self):
         with tempfile.TemporaryDirectory() as tmp:

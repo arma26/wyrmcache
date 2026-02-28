@@ -195,8 +195,6 @@ def _plan_import_resources(
     for name, candidate in sorted(selected.items()):
         resource_key = f"{job_name}:{url}:{name}"
         rel_path = os.path.join(dest_dir, name) if dest_dir else name
-        with open(candidate.source_path, "rb") as handle:
-            remote_version = hashlib.md5(handle.read()).hexdigest()
         planned.append(
             PlannedImportResource(
                 job=job,
@@ -205,7 +203,7 @@ def _plan_import_resources(
                 resource=RemoteResource(
                     key=resource_key,
                     relative_path=rel_path,
-                    remote_version=remote_version,
+                    remote_version=None,
                     local_version=versions.get(resource_key),
                 ),
             )

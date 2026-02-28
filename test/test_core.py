@@ -417,6 +417,44 @@ class TestStateStore(LoggedTestCase):
                 "import-v1",
             )
 
+    def test_run_imported_resource_hashes_source_when_remote_version_missing(self):
+        class StaticPlugin(Plugin):
+            name = "static"
+
+        plugin = StaticPlugin()
+        job = {"plugin": "static", "name": "seed"}
+        with tempfile.TemporaryDirectory() as tmp:
+            source_path = os.path.join(tmp, "source.txt")
+            with open(source_path, "w", encoding="utf-8") as handle:
+                handle.write("seed-data")
+
+            state = StateStore(os.path.join(tmp, "state.json"))
+            resource = RemoteResource(
+                key="seed-key",
+                relative_path="release-assets/file.txt",
+                remote_version=None,
+            )
+            planned = PlannedImportResource(
+                job=job,
+                job_type="static",
+                source_path=source_path,
+                resource=resource,
+            )
+
+            with mock.patch("time.time", return_value=1234):
+                result = run_imported_resource(
+                    plugin,
+                    planned,
+                    state,
+                    os.path.join(tmp, "downloads"),
+                )
+
+            self.assertTrue(result.updated)
+            self.assertEqual(
+                state.get_plugin_state("static").get("versions", {}).get("seed-key"),
+                "62bae91f6de909d810902dabc8175bf6",
+            )
+
     def test_validate_manifest_file_reports_ok(self):
         with tempfile.TemporaryDirectory() as tmp:
             target_path = os.path.join(tmp, "file.txt")
