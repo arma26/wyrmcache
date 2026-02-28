@@ -14,7 +14,13 @@ from src.core import (
     download_to_temp,
     prune_versions,
 )
-from src.core import resolve_resource_path, run_imported_resource, run_job
+from src.core import (
+    iter_manifest_paths,
+    resolve_resource_path,
+    run_imported_resource,
+    run_job,
+    validate_manifest_file,
+)
 from src.core import Plugin, RemoteResource, ResourceListing
 from src.core import _log_subprocess_command
 from src.plugins import register_plugins
@@ -358,6 +364,69 @@ class TestStateStore(LoggedTestCase):
                 state.get_plugin_state("static").get("versions", {}).get("seed-key"),
                 "import-v1",
             )
+
+    def test_validate_manifest_file_reports_ok(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target_path = os.path.join(tmp, "file.txt")
+            with open(target_path, "w", encoding="utf-8") as handle:
+                handle.write("data")
+            manifest_path = os.path.join(tmp, "manifest-test.json")
+            with open(manifest_path, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "{\n"
+                    f'  "final_path": "{target_path}",\n'
+                    '  "content_md5": "8d777f385d3dfec8815d20f7496026dc"\n'
+                    "}\n"
+                )
+
+            result = validate_manifest_file(manifest_path)
+
+            self.assertEqual(result["status"], "ok")
+            self.assertEqual(result["manifest_path"], manifest_path)
+
+    def test_validate_manifest_file_reports_missing_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target_path = os.path.join(tmp, "file.txt")
+            manifest_path = os.path.join(tmp, "manifest-test.json")
+            with open(manifest_path, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "{\n"
+                    f'  "final_path": "{target_path}",\n'
+                    '  "content_md5": "8d777f385d3dfec8815d20f7496026dc"\n'
+                    "}\n"
+                )
+
+            result = validate_manifest_file(manifest_path)
+
+            self.assertEqual(result["status"], "missing")
+
+    def test_validate_manifest_file_reports_md5_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target_path = os.path.join(tmp, "file.txt")
+            with open(target_path, "w", encoding="utf-8") as handle:
+                handle.write("data")
+            manifest_path = os.path.join(tmp, "manifest-test.json")
+            with open(manifest_path, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "{\n"
+                    f'  "final_path": "{target_path}",\n'
+                    '  "content_md5": "00000000000000000000000000000000"\n'
+                    "}\n"
+                )
+
+            result = validate_manifest_file(manifest_path)
+
+            self.assertEqual(result["status"], "mismatch")
+
+    def test_validate_manifest_file_reports_malformed_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest_path = os.path.join(tmp, "manifest-test.json")
+            with open(manifest_path, "w", encoding="utf-8") as handle:
+                handle.write("{ not-json }\n")
+
+            result = validate_manifest_file(manifest_path)
+
+            self.assertEqual(result["status"], "malformed")
 
     def test_run_job_cleans_temp_root_on_success(self):
         """Removes the job temp dir after a successful run."""

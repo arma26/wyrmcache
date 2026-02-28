@@ -132,6 +132,50 @@ def ensure_dir(path: str) -> None:
     os.makedirs(path, exist_ok=True)
 
 
+def iter_manifest_paths(root: str) -> list[str]:
+    manifest_paths: list[str] = []
+    for dirpath, _, filenames in os.walk(root):
+        for filename in filenames:
+            if not filename.startswith("manifest-") or not filename.endswith(".json"):
+                continue
+            manifest_paths.append(os.path.join(dirpath, filename))
+    return sorted(manifest_paths)
+
+
+def validate_manifest_file(path: str) -> Dict[str, Any]:
+    result: Dict[str, Any] = {
+        "manifest_path": path,
+        "status": "malformed",
+    }
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, json.JSONDecodeError) as exc:
+        result["error"] = str(exc)
+        return result
+
+    final_path = data.get("final_path")
+    content_md5 = data.get("content_md5")
+    if not isinstance(final_path, str) or not isinstance(content_md5, str):
+        result["error"] = "manifest missing final_path or content_md5"
+        return result
+
+    result["final_path"] = final_path
+    if not os.path.exists(final_path):
+        result["status"] = "missing"
+        return result
+
+    actual_md5 = md5sum(final_path)
+    result["actual_md5"] = actual_md5
+    result["expected_md5"] = content_md5
+    if actual_md5 != content_md5:
+        result["status"] = "mismatch"
+        return result
+
+    result["status"] = "ok"
+    return result
+
+
 def atomic_replace(temp_path: str, final_path: str, overwrite: bool = False) -> None:
     if overwrite:
         _atomic_replace_overwrite(temp_path, final_path)
