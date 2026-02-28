@@ -162,6 +162,7 @@ workspace promotion checks just like a network-backed run.
 - otherwise, if `relative_path` is present, resolve it from the manifest's location
   inside the validated tree
 - otherwise, fall back to `final_path` for older manifests
+- print one line per manifest result by default, followed by the summary
 
 - `0` when all manifests validate
 - `1` when any manifest is missing, mismatched, or malformed

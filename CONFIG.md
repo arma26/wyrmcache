@@ -75,7 +75,7 @@ loads `content_md5`, and validates the current file content hash.
 - if the asset sits next to the manifest, that sibling file is validated first
 - otherwise `relative_path` is resolved from the manifest's location inside `DOWNLOAD_DIR`
 - `final_path` is only a fallback for older manifests without `relative_path`
-- success output is summary-only
+- output is verbose by default and prints one line per manifest result
 - failure output includes one line per invalid manifest plus the summary
 
 Example:

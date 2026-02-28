@@ -86,8 +86,6 @@ def _validate_downloads(download_dir: str) -> int:
         counts[result["status"]] += 1
 
     for result in results:
-        if result["status"] == "ok":
-            continue
         print(
             f"{os.path.basename(result['manifest_path'])}: {result['status']} "
             f"({result.get('display_path', result.get('final_path', 'no final_path'))})"

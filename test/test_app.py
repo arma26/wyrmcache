@@ -1294,7 +1294,8 @@ class TestConfigFile(LoggedTestCase):
             self.assertIn("Summary:", stdout.getvalue())
             self.assertIn("ok=1", stdout.getvalue())
             self.assertEqual(stderr.getvalue(), "")
-            self.assertNotIn("manifest-test.json", stdout.getvalue())
+            self.assertIn("manifest-test.json", stdout.getvalue())
+            self.assertIn("ok", stdout.getvalue())
 
     def test_validate_downloads_reports_missing_file(self):
         with tempfile.TemporaryDirectory() as tmp:
