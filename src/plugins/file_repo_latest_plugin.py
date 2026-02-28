@@ -11,7 +11,14 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Tuple
 
-from ..core import Plugin, RemoteResource, ResourceListing, _append_log
+from ..core import (
+    LocalImportCandidate,
+    PlannedImportResource,
+    Plugin,
+    RemoteResource,
+    ResourceListing,
+    _append_log,
+)
 
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -145,6 +152,65 @@ class FileRepoLatestPlugin(Plugin):
 
     def format_error(self, exc: Exception) -> str:
         return f"file_repo_latest plugin error: {exc}"
+
+
+def _plan_import_resources(
+    job: Dict[str, Any],
+    local_state: Dict[str, Any],
+    candidates: List[LocalImportCandidate],
+) -> List[PlannedImportResource]:
+    url = job.get("url")
+    if not url:
+        raise ValueError("file_repo_latest plugin requires 'url'")
+
+    file_globs = _normalize_globs(job.get("file_globs"))
+    if not file_globs:
+        raise ValueError("file_repo_latest plugin requires 'file_globs'")
+
+    dest_dir = job.get("dest_dir")
+    if dest_dir and os.path.isabs(dest_dir):
+        raise ValueError("file_repo_latest plugin dest_dir must be a relative path")
+
+    versions = local_state.get("versions", {})
+    job_name = job.get("name", FileRepoLatestPlugin.name)
+    selected: Dict[str, LocalImportCandidate] = {}
+    for pattern in file_globs:
+        matches = [
+            candidate
+            for candidate in candidates
+            if fnmatch.fnmatch(candidate.filename, pattern)
+        ]
+        if not matches:
+            continue
+        unique_matches = {candidate.filename: candidate for candidate in matches}
+        if len(unique_matches) > 1:
+            raise ValueError(
+                f"ambiguous local matches for file_glob {pattern}: "
+                + ", ".join(sorted(unique_matches))
+            )
+        match = next(iter(unique_matches.values()))
+        selected[match.filename] = match
+
+    planned: List[PlannedImportResource] = []
+    for name, candidate in sorted(selected.items()):
+        resource_key = f"{job_name}:{url}:{name}"
+        rel_path = os.path.join(dest_dir, name) if dest_dir else name
+        with open(candidate.source_path, "rb") as handle:
+            remote_version = hashlib.md5(handle.read()).hexdigest()
+        planned.append(
+            PlannedImportResource(
+                job=job,
+                job_type="file_repo_latest",
+                source_path=candidate.source_path,
+                resource=RemoteResource(
+                    key=resource_key,
+                    relative_path=rel_path,
+                    remote_version=remote_version,
+                    local_version=versions.get(resource_key),
+                ),
+            )
+        )
+    return planned
 
 
 @dataclass
@@ -419,4 +485,3 @@ def _subprocess_env(env: Optional[Dict[str, Any]]) -> Dict[str, str]:
             continue
         merged[str(key)] = str(value)
     return merged
-

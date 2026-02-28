@@ -4,8 +4,11 @@ import unittest
 from typing import Optional
 from unittest import mock
 
-from src.core import StateStore, run_job
-from src.plugins.file_repo_latest_plugin import FileRepoLatestPlugin
+from src.core import LocalImportCandidate, StateStore, run_job
+from src.plugins.file_repo_latest_plugin import (
+    FileRepoLatestPlugin,
+    _plan_import_resources,
+)
 from test.test_base import LoggedTestCase
 
 
@@ -38,6 +41,98 @@ def _find_download(root: str, filename: str) -> Optional[str]:
 
 
 class TestFileRepoLatestPlugin(LoggedTestCase):
+    def test_plan_import_resources_matches_local_files_by_file_glob(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            matched_path = os.path.join(tmp, "ai.stackexchange.com_en_all_2026-02.zim")
+            with open(matched_path, "w", encoding="utf-8") as handle:
+                handle.write("zim-data")
+            readme_path = os.path.join(tmp, "readme.txt")
+            with open(readme_path, "w", encoding="utf-8") as handle:
+                handle.write("readme")
+
+            job = {
+                "name": "release-assets",
+                "plugin": "file_repo_latest",
+                "url": "https://download.kiwix.org/zim/stack_exchange/",
+                "file_globs": ["ai.stackexchange.com_en_all_*.zim"],
+                "dest_dir": "zim",
+            }
+            candidates = [
+                LocalImportCandidate(
+                    source_path=matched_path,
+                    filename="ai.stackexchange.com_en_all_2026-02.zim",
+                ),
+                LocalImportCandidate(
+                    source_path=readme_path,
+                    filename="readme.txt",
+                ),
+            ]
+
+            planned = _plan_import_resources(job, {}, candidates)
+
+            self.assertEqual(len(planned), 1)
+            self.assertEqual(
+                planned[0].resource.key,
+                (
+                    "release-assets:"
+                    "https://download.kiwix.org/zim/stack_exchange/:"
+                    "ai.stackexchange.com_en_all_2026-02.zim"
+                ),
+            )
+            self.assertEqual(
+                planned[0].resource.relative_path,
+                os.path.join("zim", "ai.stackexchange.com_en_all_2026-02.zim"),
+            )
+
+    def test_plan_import_resources_dedupes_overlapping_globs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            matched_path = os.path.join(tmp, "ai.stackexchange.com_en_all_2026-02.zim")
+            with open(matched_path, "w", encoding="utf-8") as handle:
+                handle.write("zim-data")
+
+            job = {
+                "name": "release-assets",
+                "plugin": "file_repo_latest",
+                "url": "https://download.kiwix.org/zim/stack_exchange/",
+                "file_globs": [
+                    "ai.stackexchange.com_en_all_*.zim",
+                    "ai.stackexchange.com_en_all_2026-02.zim",
+                ],
+            }
+            candidates = [
+                LocalImportCandidate(
+                    source_path=matched_path,
+                    filename="ai.stackexchange.com_en_all_2026-02.zim",
+                )
+            ]
+
+            planned = _plan_import_resources(job, {}, candidates)
+
+            self.assertEqual(len(planned), 1)
+
+    def test_plan_import_resources_rejects_ambiguous_local_matches(self):
+        job = {
+            "name": "release-assets",
+            "plugin": "file_repo_latest",
+            "url": "https://download.kiwix.org/zim/stack_exchange/",
+            "file_globs": ["ai.stackexchange.com_en_all_*.zim"],
+        }
+        candidates = [
+            LocalImportCandidate(
+                source_path="/tmp/ai.stackexchange.com_en_all_2026-01.zim",
+                filename="ai.stackexchange.com_en_all_2026-01.zim",
+            ),
+            LocalImportCandidate(
+                source_path="/tmp/ai.stackexchange.com_en_all_2026-02.zim",
+                filename="ai.stackexchange.com_en_all_2026-02.zim",
+            ),
+        ]
+
+        with self.assertRaises(ValueError) as ctx:
+            _plan_import_resources(job, {}, candidates)
+
+        self.assertIn("ambiguous", str(ctx.exception).lower())
+
     def test_selects_newest_per_glob_and_dedupes(self):
         plugin = FileRepoLatestPlugin()
         job = {
