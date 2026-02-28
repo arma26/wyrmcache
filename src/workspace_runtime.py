@@ -661,6 +661,7 @@ def _print_import_preview(
             )
         total_matches += len(planned)
     print(f"Summary: matched={total_matches} skipped_jobs={skipped_jobs} errors=0")
+    print("Re-run with --yes to approve and execute this import.")
 
 
 def _promote_import_if_changed(

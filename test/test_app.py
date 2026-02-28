@@ -896,6 +896,7 @@ class TestConfigFile(LoggedTestCase):
             self.assertEqual(exit_code, 0)
             self.assertIn("dry-run", stdout.getvalue().lower())
             self.assertIn("release-assets", stdout.getvalue())
+            self.assertIn("--yes", stdout.getvalue())
             self.assertEqual(self._workspace_epochs(tmp), [])
             self.assertFalse(
                 os.path.exists(os.path.join(tmp, "state", WORKSPACE_NAME, "state.json"))
