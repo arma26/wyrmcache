@@ -12,6 +12,13 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 - GitHub Actions workflow to run `make test-all` on push and pull request.
 - Release documentation in `RELEASE.md`.
 
+## [0.4.3] - 2026-02-28
+
+### Added
+- `--workspace WORKSPACE` flag to limit a run to a single named workspace; exits with an error if the name is not found in the config.
+- `docs/importing-assets.md`: guide covering the `--import-assets` workflow, supported job types, dry-run vs. execute modes, and cleanup behavior.
+- `scripts/run-wyrmcache-cron.zsh`: cron wrapper that locates `mise.toml` upward from the config path, runs `mise exec -- wyrmcache`, logs to `<config-repo>/logs`, and defaults to dry-run unless `--run` is passed.
+
 ## [0.4.2] - 2026-03-01
 
 ### Fixed
