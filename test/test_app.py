@@ -6,6 +6,7 @@ import unittest
 from contextlib import nullcontext
 from unittest import mock
 
+import src.app as app_module
 from src.app import _print_job_logs, load_config_file, normalize_config
 from src.app import main as app_main
 from src.core import Plugin, PluginResult, ResourceListing
@@ -902,7 +903,7 @@ class TestConfigFile(LoggedTestCase):
                 os.path.exists(os.path.join(tmp, "state", WORKSPACE_NAME, "state.json"))
             )
 
-    def test_import_assets_dry_run_mentions_post_import_delete_approval(self):
+    def test_import_assets_dry_run_always_mentions_post_import_delete_follow_up(self):
         with tempfile.TemporaryDirectory() as tmp:
             import_dir = os.path.join(tmp, "import")
             os.makedirs(import_dir, exist_ok=True)
@@ -934,7 +935,6 @@ class TestConfigFile(LoggedTestCase):
                         "--import-assets",
                         WORKSPACE_NAME,
                         import_dir,
-                        "--post-import-delete",
                     ]
                 )
 
@@ -1567,6 +1567,48 @@ class TestConfigFile(LoggedTestCase):
             self.assertEqual(span.attributes["validation.mismatch"], 0)
             self.assertEqual(span.attributes["validation.malformed"], 0)
             self.assertEqual(span.attributes["validation.exit_code"], 0)
+
+    def test_workspace_flag_runs_only_named_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Write a config with TWO workspaces
+            path = os.path.join(tmp, "config.yaml")
+            workspace_root = os.path.join(tmp, "downloads")
+            state_dir = os.path.join(tmp, "state")
+            temp_dir = os.path.join(tmp, "tmp")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(f"workspace_root: {workspace_root}\n")
+                handle.write(f"state_dir: {state_dir}\n")
+                handle.write(f"temp_dir: {temp_dir}\n")
+                handle.write("workspaces:\n")
+                handle.write("  - name: alpha\n")
+                handle.write("    jobs: []\n")
+                handle.write("  - name: beta\n")
+                handle.write("    jobs: []\n")
+
+            ran = []
+            original_run_workspace = app_module._run_workspace
+
+            def tracking_run_workspace(workspace, config, args, tracer=None):
+                ran.append(workspace["name"])
+                return 0
+
+            with mock.patch("src.app._run_workspace", side_effect=tracking_run_workspace):
+                with mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+                    exit_code = app_main(["--config", path, "--workspace", "alpha"])
+
+            self.assertEqual(exit_code, 0)
+            self.assertEqual(ran, ["alpha"])
+
+    def test_workspace_flag_errors_on_unknown_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(tmp)
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch("src.app._run_workspace", side_effect=AssertionError("should not run")):
+                with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                    exit_code = app_main(["--config", config_path, "--workspace", "nonexistent"])
+            self.assertEqual(exit_code, 2)
+            self.assertIn("nonexistent", stderr.getvalue())
 
 
 class TestLockfile(LoggedTestCase):
