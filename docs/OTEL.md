@@ -83,7 +83,28 @@ Example with debug logs:
 UV_CACHE_DIR=./.uv-cache uv run opentelemetry-instrument python -m src --config ../config/00-workspace.yaml --debug-job-logs on-error 2>&1
 ```
 
-## 6) What spans are emitted
+## 6) Run from cron with a config repo managed by mise
+
+If your config lives in its own repo and that repo contains `mise.toml`, use the
+wrapper script in this repo:
+
+```bash
+zsh scripts/run-wyrmcache-cron.zsh --config /path/to/config.yaml
+```
+
+Behavior:
+- walks upward from `--config` until it finds `mise.toml`
+- runs `mise exec -- wyrmcache --config ...` from that repo root
+- defaults to dry-run and only adds `--yes` when you pass `--run`
+- writes logs to `<config-repo>/logs` unless you pass `--log-dir`
+
+Example cron entry:
+
+```cron
+0 * * * * cd /Users/austin/homespace/wyrmcache/wyrmcache && /bin/zsh scripts/run-wyrmcache-cron.zsh --config /Volumes/Sharge/wyrmcache/config/00-workspace.yaml --run
+```
+
+## 7) What spans are emitted
 
 When enabled, Wyrmcache emits internal spans for:
 
@@ -99,4 +120,6 @@ Common attributes include workspace/job names, update counts, and exit codes.
 - If logging instrumentation deps are missing, Wyrmcache warns and continues with tracing enabled.
 - If you installed a wheel before changing local source, reinstall the wheel before
   expecting the installed `wyrmcache` entrypoint to pick up the new OTel behavior.
+- If the cron wrapper cannot find `mise.toml`, move the config under the intended
+  config repo or pass a config path inside that repo tree.
 - If `uv run` hits cache permission issues, set `UV_CACHE_DIR=./.uv-cache`.

@@ -656,7 +656,6 @@ def _print_import_preview(
     workspace_name: str,
     planned_jobs: List[tuple[Dict[str, Any], List[PlannedImportResource]]],
     skipped_jobs: int,
-    post_import_delete: bool,
 ) -> None:
     print(f"Workspace: {workspace_name}", file=sys.stderr)
     print("Import dry-run preview:")
@@ -671,8 +670,10 @@ def _print_import_preview(
         total_matches += len(planned)
     print(f"Summary: matched={total_matches} skipped_jobs={skipped_jobs} errors=0")
     print("Re-run with --yes to approve and execute this import.")
-    if post_import_delete:
-        print("Re-run with --yes --post-import-delete to approve source-file deletion.")
+    print(
+        "Optional: add --post-import-delete with --yes to remove matched source files "
+        "after a successful import."
+    )
 
 
 def _delete_import_sources(planned_jobs: List[tuple[Dict[str, Any], List[PlannedImportResource]]]) -> None:
@@ -955,7 +956,6 @@ def _import_workspace_assets(
                     workspace_name=workspace_name,
                     planned_jobs=planned_jobs,
                     skipped_jobs=skipped_jobs,
-                    post_import_delete=post_import_delete,
                 )
                 if import_span is not None:
                     import_span.set_attribute("import.imported", 0)

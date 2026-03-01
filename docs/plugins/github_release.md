@@ -26,7 +26,11 @@ Downloads release assets from GitHub repository releases.
 
 ## Auth and rate limits
 
-- Uses `GITHUB_TOKEN` when present (`Authorization: Bearer ...`).
+- Uses `GITHUB_TOKEN` when present (`Authorization: Bearer ...`) for both release
+  lookup and asset downloads.
+- When a token is present and GitHub provides an asset API URL, downloads prefer
+  that authenticated endpoint with `Accept: application/octet-stream`. This is
+  the path that works for private release assets.
 - Uses ETag (`If-None-Match`) to reduce unnecessary API payloads.
 
 ## OTel
@@ -37,7 +41,8 @@ Downloads release assets from GitHub repository releases.
 ## Local import support
 
 `--import-assets ... --yes` can seed `github_release` jobs from a local directory or
-a single local file path.
+a single local file path. For the complete import workflow, see
+[docs/importing-assets.md](../importing-assets.md).
 
 - Local filenames are matched with the same `asset_regex` rules used for remote assets.
 - Imported files keep the same resource key shape as normal runs: `owner/repo:asset-name`

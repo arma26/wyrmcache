@@ -143,18 +143,9 @@ python -m src --validate-downloads ./downloads
 
 ```
 
-`--import-assets` is dry-run by default. Current job-aware local import support covers
-`file_repo_latest` and `github_release`. The preview is grouped by job, and `--yes`
-is required before any state or workspace epoch changes are written. `SOURCE_DIR` may
-be a directory or a single file path. Unsupported job types are ignored during import
-planning. If no job in the workspace supports imports, the command fails. If a job
-would map multiple local files onto one import target, the import fails before finalize.
-`--post-import-delete` removes only successfully imported source files, and only after
-the import has been promoted successfully.
-
-Imported files reuse the normal finalize path. That means successful imports write the
-same manifests, update the same plugin state/version keys, and participate in normal
-workspace promotion checks just like a network-backed run.
+`--import-assets` is dry-run by default and supports directory or single-file
+sources. The full workflow, supported job types, failure modes, and cleanup
+behavior are documented in [docs/importing-assets.md](docs/importing-assets.md).
 
 `--validate-downloads` is read-only. It scans for `manifest-*.json`, verifies
 `content_md5`, prints a summary, and returns:
@@ -333,10 +324,23 @@ UV_CACHE_DIR=./.uv-cache uv run python -m src --config quickstart.yaml
 ## OpenTelemetry (ready after wheel install)
 
 ```bash
+python -m src --config quickstart.yaml
+```
+
+Use `opentelemetry-instrument` as an extra wrapper when you want broader
+third-party auto-instrumentation:
+
+```bash
 UV_CACHE_DIR=./.uv-cache uv run opentelemetry-instrument python -m src --config quickstart.yaml
 ```
 
 Full setup and env vars: [docs/OTEL.md](docs/OTEL.md)
+
+For cron jobs backed by a config repo that carries its own `mise.toml`, use:
+
+```bash
+zsh scripts/run-wyrmcache-cron.zsh --config /path/to/config.yaml --run
+```
 
 ## Where to go deeper
 

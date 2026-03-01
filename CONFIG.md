@@ -24,6 +24,8 @@ For inheritance/precedence behavior and scope exceptions, see [docs/SCOPES.md](d
   - Ambiguous local matches fail before finalize.
   - `--validate-downloads` is read-only and prefers sibling or `relative_path` resolution over legacy `final_path`.
 
+For the full import workflow and examples, see [docs/importing-assets.md](docs/importing-assets.md).
+
 ## Variable interpolation
 
 Config values support `${VAR}` or `${VAR:-default}`.
@@ -39,7 +41,8 @@ settings and a list of workspaces.
 
 `--import-assets WORKSPACE SOURCE_DIR` walks a source directory, or treats a single
 source file as one candidate, and asks each import-capable job in the target workspace
-to classify local files as if they were normal remote resources.
+to classify local files as if they were normal remote resources. For the complete
+workflow, examples, and failure behavior, see [docs/importing-assets.md](docs/importing-assets.md).
 
 - `file_repo_latest`: matches local filenames against `file_globs`
 - `github_release`: matches local filenames against `asset_regex`
@@ -56,15 +59,6 @@ Current limitations:
 - filename matching is selector-based; source subdirectories are not preserved unless the
   selected job would normally produce them
 - ambiguity is fatal; the importer does not prompt for tie-breaking
-
-Example:
-
-```bash
-python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads
-python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads --yes
-python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads --yes --post-import-delete
-python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads/app.zip --yes
-```
 
 ## Download validation behavior
 

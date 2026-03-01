@@ -42,7 +42,8 @@ artifact per site or pattern without mirroring the whole repository.
 ## Local import support
 
 `--import-assets ... --yes` can seed `file_repo_latest` jobs from a local directory or
-a single local file path.
+a single local file path. For the complete import workflow, see
+[docs/importing-assets.md](../importing-assets.md).
 
 - Local filenames are matched against `file_globs`.
 - Imported files keep the same resource key shape as normal runs:
