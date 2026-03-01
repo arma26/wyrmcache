@@ -17,6 +17,7 @@ wyrmcache - versioned offline asset runner with plugin jobs
 \[**--ignore-lockfile**\]
 \[**--lock** \| **--unlock**\]
 \[**--debug-job-logs** off\|on-error\|always\]
+\[**--workspace** WORKSPACE\]
 \[**--import-assets** WORKSPACE SOURCE_DIR\]
 \[**--yes**\]
 \[**--post-import-delete**\]
@@ -47,6 +48,9 @@ wyrmcache - versioned offline asset runner with plugin jobs
 
 **--debug-job-logs** off\|on-error\|always
 : Print per-job stdout/stderr logs to stderr.
+
+**--workspace** WORKSPACE
+: Run only the named workspace, skipping all others. Exits with an error if the name does not exist in the config.
 
 **--import-assets** WORKSPACE SOURCE_DIR
 : Preview a job-aware local import. Supports `file_repo_latest` and `github_release`.

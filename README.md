@@ -123,6 +123,9 @@ man -k wyrmcache
 ## Common next commands
 
 ```bash
+# Run only a single named workspace
+python -m src --config quickstart.yaml --workspace quickstart
+
 # Run with debug logs printed for failed jobs
 python -m src --config quickstart.yaml --debug-job-logs on-error
 

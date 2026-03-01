@@ -5,7 +5,8 @@ wyrmcache \- versioned offline asset runner with plugin jobs
 [\f[B]\(enallow\-multiple\-prunes\f[R]] [\f[B]\(enignore\-lockfile\f[R]]
 [\f[B]\(enlock\f[R] | \f[B]\(enunlock\f[R]]
 [\f[B]\(endebug\-job\-logs\f[R] off|on\-error|always]
-[\f[B]\(enimport\-assets\f[R] WORKSPACE SOURCE_DIR] [\f[B]\(enyes\f[R]]
+[\f[B]\(enworkspace\f[R] WORKSPACE] [\f[B]\(enimport\-assets\f[R]
+WORKSPACE SOURCE_DIR] [\f[B]\(enyes\f[R]]
 [\f[B]\(enpost\-import\-delete\f[R]] [\f[B]\(envalidate\-downloads\f[R]
 DOWNLOAD_DIR] [\f[B]\(enman\f[R]] [\f[B]\(enman\-config\f[R]]
 .SH DESCRIPTION
@@ -31,6 +32,10 @@ Remove a manual lockfile and exit.
 .TP
 \f[B]\(endebug\-job\-logs\f[R] off|on\-error|always
 Print per\-job stdout/stderr logs to stderr.
+.TP
+\f[B]\(enworkspace\f[R] WORKSPACE
+Run only the named workspace, skipping all others.
+Exits with an error if the name does not exist in the config.
 .TP
 \f[B]\(enimport\-assets\f[R] WORKSPACE SOURCE_DIR
 Preview a job\-aware local import.
