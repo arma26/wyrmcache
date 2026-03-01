@@ -147,6 +147,9 @@ Workspace state in \f[CR].state/quickstart/state.json\f[R].
 .SS Common next commands
 .IP
 .EX
+\f[I]# Run only a single named workspace\f[R]
+python \-m src \-\-config quickstart.yaml \-\-workspace quickstart
+
 \f[I]# Run with debug logs printed for failed jobs\f[R]
 python \-m src \-\-config quickstart.yaml \-\-debug\-job\-logs on\-error
 
@@ -166,23 +169,10 @@ python \-m src \-\-config quickstart.yaml \-\-import\-assets quickstart ./seed\-
 python \-m src \-\-validate\-downloads ./downloads
 .EE
 .PP
-\f[CR]\-\-import\-assets\f[R] is dry\-run by default.
-Current job\-aware local import support covers
-\f[CR]file_repo_latest\f[R] and \f[CR]github_release\f[R].
-The preview is grouped by job, and \f[CR]\-\-yes\f[R] is required before
-any state or workspace epoch changes are written.
-\f[CR]SOURCE_DIR\f[R] may be a directory or a single file path.
-Unsupported job types are ignored during import planning.
-If no job in the workspace supports imports, the command fails.
-If a job would map multiple local files onto one import target, the
-import fails before finalize.
-\f[CR]\-\-post\-import\-delete\f[R] removes only successfully imported
-source files, and only after the import has been promoted successfully.
-.PP
-Imported files reuse the normal finalize path.
-That means successful imports write the same manifests, update the same
-plugin state/version keys, and participate in normal workspace promotion
-checks just like a network\-backed run.
+\f[CR]\-\-import\-assets\f[R] is dry\-run by default and supports
+directory or single\-file sources.
+The full workflow, supported job types, failure modes, and cleanup
+behavior are documented in docs/importing\-assets.md.
 .PP
 \f[CR]\-\-validate\-downloads\f[R] is read\-only.
 It scans for \f[CR]manifest\-*.json\f[R], verifies
@@ -374,10 +364,24 @@ UV_CACHE_DIR=./.uv\-cache uv run python \-m src \-\-config quickstart.yaml
 .SS OpenTelemetry (ready after wheel install)
 .IP
 .EX
+python \-m src \-\-config quickstart.yaml
+.EE
+.PP
+Use \f[CR]opentelemetry\-instrument\f[R] as an extra wrapper when you
+want broader third\-party auto\-instrumentation:
+.IP
+.EX
 UV_CACHE_DIR=./.uv\-cache uv run opentelemetry\-instrument python \-m src \-\-config quickstart.yaml
 .EE
 .PP
 Full setup and env vars: docs/OTEL.md
+.PP
+For cron jobs backed by a config repo that carries its own
+\f[CR]mise.toml\f[R], use:
+.IP
+.EX
+zsh scripts/run\-wyrmcache\-cron.zsh \-\-config /path/to/config.yaml \-\-run
+.EE
 .SS Where to go deeper
 .IP \(bu 2
 Full config reference: CONFIG.md

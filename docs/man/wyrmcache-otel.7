@@ -50,8 +50,24 @@ Load it before running:
 .EX
 source .env.local
 .EE
-.SS 4) Run with the OTel launcher
-Use \f[CR]opentelemetry\-instrument\f[R] for instrumented runs:
+.SS 4) Run with Wyrmcache\(cqs built\-in OTel setup
+Plain \f[CR]wyrmcache\f[R] and \f[CR]python \-m src\f[R] runs can emit
+Wyrmcache spans directly when \f[CR]otel.enabled: true\f[R] is set and
+the OTel dependencies are installed:
+.IP
+.EX
+\&./.venv/bin/wyrmcache \-\-config config.yaml
+.EE
+.PP
+or
+.IP
+.EX
+python \-m src \-\-config config.yaml
+.EE
+.SS 5) Run with the OTel launcher when you need broader auto\-instrumentation
+Use \f[CR]opentelemetry\-instrument\f[R] if you also want
+launcher\-style instrumentation for supported third\-party libraries in
+the same process:
 .IP
 .EX
 UV_CACHE_DIR=./.uv\-cache uv run opentelemetry\-instrument python \-m src \-\-config config.yaml
@@ -62,7 +78,27 @@ Example with debug logs:
 .EX
 UV_CACHE_DIR=./.uv\-cache uv run opentelemetry\-instrument python \-m src \-\-config ../config/00\-workspace.yaml \-\-debug\-job\-logs on\-error 2>&1
 .EE
-.SS 5) What spans are emitted
+.SS 6) Run from cron with a config repo managed by mise
+If your config lives in its own repo and that repo contains
+\f[CR]mise.toml\f[R], use the wrapper script in this repo:
+.IP
+.EX
+zsh scripts/run\-wyrmcache\-cron.zsh \-\-config /path/to/config.yaml
+.EE
+.PP
+Behavior: \- walks upward from \f[CR]\-\-config\f[R] until it finds
+\f[CR]mise.toml\f[R] \- runs
+\f[CR]mise exec \-\- wyrmcache \-\-config ...\f[R] from that repo root
+\- defaults to dry\-run and only adds \f[CR]\-\-yes\f[R] when you pass
+\f[CR]\-\-run\f[R] \- writes logs to \f[CR]<config\-repo>/logs\f[R]
+unless you pass \f[CR]\-\-log\-dir\f[R]
+.PP
+Example cron entry:
+.IP
+.EX
+0 * * * * cd /Users/austin/homespace/wyrmcache/wyrmcache && /bin/zsh scripts/run\-wyrmcache\-cron.zsh \-\-config /Volumes/Sharge/wyrmcache/config/00\-workspace.yaml \-\-run
+.EE
+.SS 7) What spans are emitted
 When enabled, Wyrmcache emits internal spans for:
 .IP \(bu 2
 \f[CR]wyrmcache.run\f[R]
@@ -80,6 +116,14 @@ continues without instrumentation.
 .IP \(bu 2
 If logging instrumentation deps are missing, Wyrmcache warns and
 continues with tracing enabled.
+.IP \(bu 2
+If you installed a wheel before changing local source, reinstall the
+wheel before expecting the installed \f[CR]wyrmcache\f[R] entrypoint to
+pick up the new OTel behavior.
+.IP \(bu 2
+If the cron wrapper cannot find \f[CR]mise.toml\f[R], move the config
+under the intended config repo or pass a config path inside that repo
+tree.
 .IP \(bu 2
 If \f[CR]uv run\f[R] hits cache permission issues, set
 \f[CR]UV_CACHE_DIR=./.uv\-cache\f[R].

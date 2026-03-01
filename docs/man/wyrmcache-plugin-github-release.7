@@ -43,7 +43,13 @@ exactly match requested booleans
 .SS Auth and rate limits
 .IP \(bu 2
 Uses \f[CR]GITHUB_TOKEN\f[R] when present
-(\f[CR]Authorization: Bearer ...\f[R]).
+(\f[CR]Authorization: Bearer ...\f[R]) for both release lookup and asset
+downloads.
+.IP \(bu 2
+When a token is present and GitHub provides an asset API URL, downloads
+prefer that authenticated endpoint with
+\f[CR]Accept: application/octet\-stream\f[R].
+This is the path that works for private release assets.
 .IP \(bu 2
 Uses ETag (\f[CR]If\-None\-Match\f[R]) to reduce unnecessary API
 payloads.
@@ -56,6 +62,7 @@ payloads.
 \f[CR]\-\-import\-assets ... \-\-yes\f[R] can seed
 \f[CR]github_release\f[R] jobs from a local directory or a single local
 file path.
+For the complete import workflow, see docs/importing\-assets.md.
 .IP \(bu 2
 Local filenames are matched with the same \f[CR]asset_regex\f[R] rules
 used for remote assets.
