@@ -262,6 +262,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Show plugin manpage location and plugin docs path, then exit",
     )
+    parser.add_argument(
+        "--workspace",
+        metavar="WORKSPACE",
+        help="Run only the named workspace",
+    )
     args = parser.parse_args(argv)
     if args.man or args.man_config or args.man_plugins:
         _print_manpage_help(
@@ -321,6 +326,19 @@ def main(argv: list[str] | None = None) -> int:
             post_import_delete=args.post_import_delete,
         )
 
+    if args.workspace:
+        available = [str(w.get("name", "")) for w in config.get("workspaces", [])]
+        if args.workspace not in available:
+            names = ", ".join(available) if available else "(none)"
+            print(
+                _colorize(
+                    f"Unknown workspace: '{args.workspace}'. Available: {names}",
+                    "red",
+                ),
+                file=sys.stderr,
+            )
+            return 2
+
     exit_code = 0
     run_ids: tuple[str, str] | None = None
     with start_span(
@@ -332,6 +350,8 @@ def main(argv: list[str] | None = None) -> int:
         },
     ) as run_span:
         for workspace in config["workspaces"]:
+            if args.workspace and workspace.get("name") != args.workspace:
+                continue
             workspace_name = workspace.get("name", "workspace")
             if not _is_workspace_enabled(workspace):
                 print(f"Workspace: {workspace_name}", file=sys.stderr)
