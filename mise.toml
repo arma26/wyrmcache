@@ -5,13 +5,17 @@ codex = "latest"
   _.file = ".env.local"
 
 [tasks.install-wheel]
-description = "Install the latest wyrmcache wheel from GitHub Releases into the active environment"
+description = "Install wyrmcache wheel from GitHub Releases (VERSION optional, defaults to latest)"
 run = """
 set -euo pipefail
 mkdir -p .tmp/wheels
 rm -f .tmp/wheels/*.whl
-gh release download --repo arma26/wyrmcache --pattern '*.whl' --dir .tmp/wheels
-uv pip install .tmp/wheels/*.whl
+if [ -n "${VERSION:-}" ]; then
+  gh release download "v${VERSION}" --repo arma26/wyrmcache --pattern '*.whl' --dir .tmp/wheels
+else
+  gh release download --repo arma26/wyrmcache --pattern '*.whl' --dir .tmp/wheels
+fi
+uv pip install --force-reinstall .tmp/wheels/*.whl
 """
 
 [tasks.quickstart-config]

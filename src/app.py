@@ -1,4 +1,5 @@
 import argparse
+import importlib.metadata
 import os
 import sys
 import sysconfig
@@ -196,9 +197,16 @@ def _validate_existing_directory(path: str) -> str | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Wyrmcache with plugins")
+    try:
+        _version = importlib.metadata.version("wyrmcache")
+    except importlib.metadata.PackageNotFoundError:
+        _version = "unknown"
+    parser = argparse.ArgumentParser(description=f"Wyrmcache {_version} — lean downloader with plugin architecture")
     parser.add_argument(
         "--config", default="config.yaml", help="Path to config file"
+    )
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {_version}"
     )
     parser.add_argument(
         "--allow-multiple-prunes",

@@ -13,3 +13,4 @@ __py*
 .worktrees/
 config/
 .uv-cache
+.tmp
