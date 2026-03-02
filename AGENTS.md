@@ -47,7 +47,6 @@
 - CLI docs/help should point to installed documentation paths, not repository-relative paths.
 - Keep OpenTelemetry usable immediately from wheel installs (OTel dependencies included in package runtime deps).
 - Prefer safe defaults for file/state operations and require explicit opt-in for destructive behavior.
-- Continue using `jj`; run `jj status` after making repository changes.
 
 ## Testing Guidelines
 

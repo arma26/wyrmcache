@@ -12,6 +12,12 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 - GitHub Actions workflow to run `make test-all` on push and pull request.
 - Release documentation in `RELEASE.md`.
 
+## [0.4.4] - 2026-03-01
+
+### Added
+- `--version` flag to print the installed `wyrmcache` version and exit.
+- CLI help now includes the current package version in the top-level description.
+
 ## [0.4.3] - 2026-02-28
 
 ### Added
