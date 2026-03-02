@@ -9,7 +9,7 @@ from unittest import mock
 import src.app as app_module
 from src.app import _print_job_logs, load_config_file, normalize_config
 from src.app import main as app_main
-from src.core import Plugin, PluginResult, ResourceListing
+from src.core import Plugin, PluginResult, RemoteResource, ResourceListing
 from test.test_base import LoggedTestCase
 
 
@@ -2078,6 +2078,266 @@ class TestWorkspaceTriggers(LoggedTestCase):
 
             with self.assertRaises(ValueError):
                 load_config_file(config_path)
+
+
+class TestWorkspaceFreeSpaceGuard(LoggedTestCase):
+    def test_workspace_skips_when_estimated_bytes_exceed_free_space(self):
+        class DummyPlugin(Plugin):
+            name = "spacey"
+
+            def list_resources(self, job, local_state):
+                _ = local_state
+                return ResourceListing(
+                    resources=[
+                        RemoteResource(
+                            key=f"{job['name']}:artifact",
+                            relative_path="artifact.bin",
+                            remote_version="v1",
+                            meta={"expected_bytes": 200},
+                        )
+                    ]
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: sample\n"
+                    "        plugin: spacey\n"
+                ),
+            )
+
+            def _register(registry):
+                registry.register(DummyPlugin())
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            free = mock.Mock(total=1_000, used=900, free=100)
+            with mock.patch("src.app.register_plugins", side_effect=_register), mock.patch(
+                "src.app.run_typed_job",
+                return_value=PluginResult(updated=True, message="done", changed=1, skipped=0),
+            ), mock.patch(
+                "src.workspace_runtime.shutil.disk_usage", return_value=free
+            ), mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(["--config", config_path])
+
+            self.assertEqual(exit_code, 0)
+            self.assertIn("insufficient free space", stderr.getvalue())
+            self.assertIn("Summary: downloaded=0", stdout.getvalue())
+            self.assertIn("skipped=1", stdout.getvalue())
+            self.assertIn("errors=0", stdout.getvalue())
+
+    def test_workspace_skips_when_below_min_free_space(self):
+        class DummyPlugin(Plugin):
+            name = "spacey"
+
+            def list_resources(self, job, local_state):
+                _ = (job, local_state)
+                return ResourceListing(
+                    resources=[
+                        RemoteResource(
+                            key="sample:artifact",
+                            relative_path="artifact.bin",
+                            remote_version="v1",
+                            meta={"expected_bytes": 100},
+                        )
+                    ]
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                global_extra_yaml="workspace_min_free_space: 10GiB\n",
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: sample\n"
+                    "        plugin: spacey\n"
+                ),
+            )
+
+            def _register(registry):
+                registry.register(DummyPlugin())
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            free = mock.Mock(total=1_000, used=900, free=100)
+            with mock.patch("src.app.register_plugins", side_effect=_register), mock.patch(
+                "src.app.run_typed_job",
+                return_value=PluginResult(updated=True, message="done", changed=1, skipped=0),
+            ), mock.patch(
+                "src.workspace_runtime.shutil.disk_usage", return_value=free
+            ), mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(["--config", config_path])
+
+            self.assertEqual(exit_code, 0)
+            self.assertIn("below configured minimum", stderr.getvalue())
+            self.assertIn("Summary: downloaded=0", stdout.getvalue())
+            self.assertIn("skipped=1", stdout.getvalue())
+            self.assertIn("errors=0", stdout.getvalue())
+
+    def test_later_workspace_runs_after_first_workspace_skip(self):
+        class DummyPlugin(Plugin):
+            name = "spacey"
+
+            def list_resources(self, job, local_state):
+                _ = local_state
+                expected_bytes = 200 if job["name"] == "skip-me" else 50
+                return ResourceListing(
+                    resources=[
+                        RemoteResource(
+                            key=f"{job['name']}:artifact",
+                            relative_path="artifact.bin",
+                            remote_version="v1",
+                            meta={"expected_bytes": expected_bytes},
+                        )
+                    ]
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = os.path.join(tmp, "config.yaml")
+            with open(config_path, "w", encoding="utf-8") as handle:
+                handle.write(f"workspace_root: {os.path.join(tmp, 'downloads')}\n")
+                handle.write(f"state_dir: {os.path.join(tmp, 'state')}\n")
+                handle.write(f"temp_dir: {os.path.join(tmp, 'tmp')}\n")
+                handle.write("workspaces:\n")
+                handle.write("  - name: skip-workspace\n")
+                handle.write("    jobs:\n")
+                handle.write("      - name: skip-me\n")
+                handle.write("        plugin: spacey\n")
+                handle.write("  - name: run-workspace\n")
+                handle.write("    jobs:\n")
+                handle.write("      - name: run-me\n")
+                handle.write("        plugin: spacey\n")
+
+            def _register(registry):
+                registry.register(DummyPlugin())
+
+            seen_jobs = []
+
+            def _run_job(registry, job_config, state, output_dir):
+                _ = (registry, state, output_dir)
+                seen_jobs.append(job_config["name"])
+                return PluginResult(updated=True, message="done", changed=1, skipped=0)
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            free = mock.Mock(total=1_000, used=900, free=100)
+            with mock.patch("src.app.register_plugins", side_effect=_register), mock.patch(
+                "src.app.run_typed_job", side_effect=_run_job
+            ), mock.patch(
+                "src.workspace_runtime.shutil.disk_usage", return_value=free
+            ), mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(["--config", config_path])
+
+            self.assertEqual(exit_code, 0)
+            self.assertEqual(seen_jobs, ["run-me"])
+            self.assertIn("skip-workspace", stderr.getvalue())
+            self.assertIn("run-me", stdout.getvalue())
+
+    def test_workspace_skip_sends_notification(self):
+        class DummyPlugin(Plugin):
+            name = "spacey"
+
+            def list_resources(self, job, local_state):
+                _ = (job, local_state)
+                return ResourceListing(
+                    resources=[
+                        RemoteResource(
+                            key="sample:artifact",
+                            relative_path="artifact.bin",
+                            remote_version="v1",
+                            meta={"expected_bytes": 200},
+                        )
+                    ]
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            notifications_yaml = (
+                "notifications:\n"
+                "  - name: work_pushover\n"
+                "    handler: apprise\n"
+                "    urls:\n"
+                "      - pover://work@token\n"
+            )
+            config_path = _write_config_file(
+                tmp,
+                notifications_yaml=notifications_yaml,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: sample\n"
+                    "        plugin: spacey\n"
+                    "        notification_handlers:\n"
+                    "          - work_pushover\n"
+                ),
+            )
+
+            def _register(registry):
+                registry.register(DummyPlugin())
+
+            sender_instance = mock.Mock()
+            free = mock.Mock(total=1_000, used=900, free=100)
+            with mock.patch("src.app.register_plugins", side_effect=_register), mock.patch(
+                "src.app.run_typed_job",
+                return_value=PluginResult(updated=True, message="done", changed=1, skipped=0),
+            ), mock.patch(
+                "src.workspace_runtime.shutil.disk_usage", return_value=free
+            ), mock.patch(
+                "src.app.build_notification_sender", return_value=sender_instance
+            ), mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+                exit_code = app_main(["--config", config_path])
+
+            self.assertEqual(exit_code, 0)
+            sender_instance.send.assert_called_once()
+            body = sender_instance.send.call_args.kwargs["body"]
+            self.assertIn(f"job: {WORKSPACE_NAME}", body)
+            self.assertIn("insufficient free space", body)
+
+    def test_workspace_preflight_groups_same_linux_filesystem_once(self):
+        class DummyPlugin(Plugin):
+            name = "spacey"
+
+            def list_resources(self, job, local_state):
+                _ = (job, local_state)
+                return ResourceListing(
+                    resources=[
+                        RemoteResource(
+                            key="sample:artifact",
+                            relative_path="artifact.bin",
+                            remote_version="v1",
+                            meta={"expected_bytes": 10},
+                        )
+                    ]
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: sample\n"
+                    "        plugin: spacey\n"
+                ),
+            )
+
+            def _register(registry):
+                registry.register(DummyPlugin())
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            free = mock.Mock(total=1_000, used=100, free=900)
+            with mock.patch("src.app.register_plugins", side_effect=_register), mock.patch(
+                "src.app.run_typed_job",
+                return_value=PluginResult(updated=False, message="done", changed=0, skipped=0),
+            ), mock.patch(
+                "src.workspace_runtime.shutil.disk_usage", return_value=free
+            ) as disk_usage, mock.patch("sys.stdout", stdout), mock.patch(
+                "sys.stderr", stderr
+            ):
+                exit_code = app_main(["--config", config_path])
+
+            self.assertEqual(exit_code, 0)
+            self.assertEqual(disk_usage.call_count, 1)
 
 
 class TestWorkspaceArtifacts(LoggedTestCase):

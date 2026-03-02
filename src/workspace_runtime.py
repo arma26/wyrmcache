@@ -10,13 +10,14 @@ from .core import (
     LocalImportCandidate,
     PlannedImportResource,
     PluginRegistry,
+    PluginResult,
     StateStore,
     job_key_for_config,
     resolve_job_config,
     run_imported_resource,
     run_typed_job,
 )
-from .job_types import job_name_for_config, job_type_for_config
+from .job_types import is_core_action_type, job_name_for_config, job_type_for_config
 from .notifications import (
     AppriseNotificationPlugin,
     NotificationQueue,
@@ -368,6 +369,116 @@ def _print_trigger_skipped_jobs(
         )
         skipped += 1
     return skipped
+
+
+def _workspace_notification_job_config(
+    workspace_name: str,
+    jobs: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    notifications = []
+    seen_ids: set[int] = set()
+    for job in jobs:
+        for config in job.get("notifications") or []:
+            if id(config) in seen_ids:
+                continue
+            seen_ids.add(id(config))
+            notifications.append(config)
+    return {"name": workspace_name, "notifications": notifications}
+
+
+def _existing_path_for_disk_usage(path: str) -> str:
+    current = os.path.abspath(path)
+    while not os.path.exists(current):
+        parent = os.path.dirname(current)
+        if parent == current:
+            return current
+        current = parent
+    return current
+
+
+def _filesystem_identity(path: str) -> int:
+    return os.stat(path).st_dev
+
+
+def _workspace_preflight_reason(
+    *,
+    workspace_name: str,
+    workspace_base: str,
+    run_stage_dir: str,
+    temp_root: str,
+    jobs: List[Dict[str, Any]],
+    state: StateStore,
+    registry: PluginRegistry,
+    config: Dict[str, Any],
+    notification_queue: NotificationQueue,
+) -> tuple[str | None, int]:
+    min_free_bytes = config.get("workspace_min_free_space")
+    known_bytes = 0
+    unknown_resources = 0
+    planned_jobs = [
+        job
+        for job in jobs
+        if _is_job_enabled(job) and job.get("output", True) is not False
+    ]
+    for job in planned_jobs:
+        job_type = job_type_for_config(job)
+        if not job_type or is_core_action_type(job_type):
+            continue
+        plugin = registry.get(job_type)
+        prepared_job, _ = _prepare_workspace_job_config(
+            job,
+            run_stage_dir=run_stage_dir,
+            temp_root=temp_root,
+            log_root=os.path.join(run_stage_dir, "logs"),
+        )
+        job_config = resolve_job_config(prepared_job, run_stage_dir)
+        plugin_state = state.get_plugin_state(plugin.name)
+        local_state = dict(plugin_state)
+        local_state["versions"] = dict(plugin_state.get("versions", {}))
+        listing = plugin.list_resources(job_config, local_state)
+        for resource in listing.resources:
+            expected_bytes = resource.meta.get("expected_bytes")
+            if isinstance(expected_bytes, bool):
+                expected_bytes = None
+            if isinstance(expected_bytes, int) and expected_bytes > 0:
+                known_bytes += expected_bytes
+                continue
+            unknown_resources += 1
+
+    if known_bytes == 0 and min_free_bytes is None:
+        return None, len(planned_jobs)
+    if unknown_resources:
+        return (
+            f"workspace skipped: free-space estimate incomplete for {unknown_resources} resource(s)",
+            len(planned_jobs),
+        )
+
+    checked_paths = []
+    seen_filesystems: set[int] = set()
+    for raw_path in (os.path.join(temp_root, ".tmp"), workspace_base):
+        usage_path = _existing_path_for_disk_usage(raw_path)
+        filesystem_id = _filesystem_identity(usage_path)
+        if filesystem_id in seen_filesystems:
+            continue
+        seen_filesystems.add(filesystem_id)
+        checked_paths.append((raw_path, shutil.disk_usage(usage_path)))
+
+    for display_path, usage in checked_paths:
+        if min_free_bytes is not None and usage.free < min_free_bytes:
+            return (
+                "workspace skipped: "
+                f"below configured minimum free space for {display_path} "
+                f"(free={usage.free} minimum={min_free_bytes})",
+                len(planned_jobs),
+            )
+        if known_bytes > 0 and usage.free < known_bytes:
+            return (
+                "workspace skipped: "
+                f"insufficient free space for {display_path} "
+                f"(free={usage.free} required={known_bytes})",
+                len(planned_jobs),
+            )
+    return None, len(planned_jobs)
 
 
 def _handle_manual_lock_commands(
@@ -801,6 +912,37 @@ def _run_workspace_inner(
     triggers = workspace.get("trigger", [])
     jobs = workspace.get("jobs", [])
     artifacts = workspace.get("artifacts", [])
+    preflight_reason, preflight_skipped = _workspace_preflight_reason(
+        workspace_name=workspace_name,
+        workspace_base=workspace_base,
+        run_stage_dir=run_stage_dir,
+        temp_root=temp_root,
+        jobs=[*triggers, *jobs],
+        state=state,
+        registry=registry,
+        config=config,
+        notification_queue=notification_queue,
+    )
+    if preflight_reason is not None:
+        print(_colorize(f"{workspace_name}: {preflight_reason}", "yellow"), file=sys.stderr)
+        notification_queue.enqueue(
+            _workspace_notification_job_config(workspace_name, [*triggers, *jobs]),
+            result=PluginResult(
+                updated=False,
+                message=preflight_reason,
+                changed=0,
+                skipped=preflight_skipped,
+            ),
+            error=None,
+        )
+        _print_summary(0, preflight_skipped, 0)
+        _send_notifications(notification_plugin, notification_queue)
+        if workspace_span is not None:
+            workspace_span.set_attribute("workspace.exit_code", 0)
+            workspace_span.set_attribute("workspace.downloaded", 0)
+            workspace_span.set_attribute("workspace.skipped", preflight_skipped)
+        shutil.rmtree(run_stage_dir, ignore_errors=True)
+        return 0
     trigger_errors, total_changed, total_skipped, trigger_done = _handle_trigger_phase(
         triggers=triggers,
         jobs=jobs,
