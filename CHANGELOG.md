@@ -9,6 +9,10 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 ## [0.4.5] - 2026-03-02
 
 ### Added
+- MIT license (`LICENSE`).
+- Expanded package metadata in `pyproject.toml`.
+- GitHub Actions workflow to run `make test-all` on push and pull request.
+- Release documentation in `RELEASE.md`.
 - Workspace-level free-space admission guard that skips a workspace before jobs start when estimated writes will not fit.
 - Global `workspace_min_free_space` config option to skip workspaces when relevant filesystems fall below a minimum free-space floor.
 - Workspace skip notifications for free-space admission failures.
@@ -18,12 +22,6 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ### Fixed
 - Free-space preflight now tolerates mocked plugins used in tests.
-
-### Added
-- MIT license (`LICENSE`).
-- Expanded package metadata in `pyproject.toml`.
-- GitHub Actions workflow to run `make test-all` on push and pull request.
-- Release documentation in `RELEASE.md`.
 
 ## [0.4.4] - 2026-03-01
 
