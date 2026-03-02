@@ -6,6 +6,19 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-03-02
+
+### Added
+- Workspace-level free-space admission guard that skips a workspace before jobs start when estimated writes will not fit.
+- Global `workspace_min_free_space` config option to skip workspaces when relevant filesystems fall below a minimum free-space floor.
+- Workspace skip notifications for free-space admission failures.
+- Remote size hints for `github_release` assets from GitHub API metadata.
+- Remote size hints for `curl` downloads from `Content-Length` headers when available.
+- Documentation covering workspace free-space guard behavior and its estimation limits.
+
+### Fixed
+- Free-space preflight now tolerates mocked plugins used in tests.
+
 ### Added
 - MIT license (`LICENSE`).
 - Expanded package metadata in `pyproject.toml`.

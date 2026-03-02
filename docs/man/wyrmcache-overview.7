@@ -144,21 +144,33 @@ A promoted epoch directory under
 A versioned artifact at \f[CR]quickstart/now.txt\f[R] inside that epoch.
 .IP \(bu 2
 Workspace state in \f[CR].state/quickstart/state.json\f[R].
-.SS Workspace free-space guard
-Set \f[CR]workspace_min_free_space\f[R] in the top-level config to require a minimum amount of free space on every filesystem a workspace writes to.
-Accepted values are integer bytes or binary sizes such as
-\f[CR]500MiB\f[R], \f[CR]10GiB\f[R], or \f[CR]2TiB\f[R].
+.SS Workspace free\-space guard
+Set \f[CR]workspace_min_free_space\f[R] at the top level to require a
+minimum amount of free space on every filesystem that a workspace can
+write to.
+Values accept integer bytes or binary sizes such as \f[CR]500MiB\f[R],
+\f[CR]10GiB\f[R], or \f[CR]2TiB\f[R].
 .PP
-Before a workspace runs, wyrmcache performs a best-effort admission
-check against the workspace temp and final output filesystems.
-If estimated writes do not fit, if any relevant filesystem is below the
-configured floor, or if guarded size estimation is incomplete, the
-workspace is skipped, one workspace-level notification is emitted, and
-later workspaces continue.
+Before a workspace runs, wyrmcache does a best\-effort admission check
+against the workspace temp and final output filesystems.
+If the estimated writes do not fit, if any relevant filesystem is below
+\f[CR]workspace_min_free_space\f[R], or if size estimation is incomplete
+under the guarded path, the workspace is skipped, one workspace\-level
+notification is emitted, and later workspaces continue.
 .PP
-This check is snapshot-based and per filesystem.
-It is not a reservation, and a later promotion can still fail if remote
-metadata is inaccurate or another process consumes disk space.
+Limitations:
+.IP \(bu 2
+estimates depend on remote metadata such as GitHub asset size or HTTP
+\f[CR]Content\-Length\f[R]
+.IP \(bu 2
+checks are per filesystem, not per path, and multiple configured paths
+may share one filesystem
+.IP \(bu 2
+free space is a snapshot taken before execution and can change before
+promotion
+.IP \(bu 2
+a workspace can still fail later if upstream size metadata is missing,
+wrong, or another process consumes disk space
 .SS Common next commands
 .IP
 .EX

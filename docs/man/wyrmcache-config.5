@@ -17,6 +17,11 @@ Persistent state root.
 \f[CR]temp_dir\f[R]
 Workspace staging root.
 .TP
+\f[CR]workspace_min_free_space\f[R]
+Optional free\-space floor checked before a workspace starts.
+Accepts integer bytes or binary sizes such as \f[CR]500MiB\f[R],
+\f[CR]10GiB\f[R], or \f[CR]2TiB\f[R].
+.TP
 \f[CR]workspaces\f[R]
 List of workspace mappings.
 .SH WORKSPACE KEYS
@@ -68,5 +73,28 @@ job.env > workspace.env > workspace.env_file > global.env > process env
 Some values are not inherited normally.
 See \f[CR]docs/SCOPES.md\f[R] for exact exception behavior, including
 notifications, artifacts, disable_versioning, and runtime lock controls.
+.SH FREE\-SPACE ADMISSION
+Before a workspace runs, wyrmcache performs a best\-effort free\-space
+admission check across the filesystems used for workspace temp and
+promoted output paths.
+.PP
+A workspace is skipped when:
+.IP \(bu 2
+estimated writes do not fit on a relevant filesystem
+.IP \(bu 2
+a relevant filesystem is below \f[CR]workspace_min_free_space\f[R]
+.IP \(bu 2
+size estimation is incomplete for guarded resources
+.PP
+The check is per filesystem, not per raw path string, so multiple
+configured paths on the same Linux filesystem are grouped together.
+.SH LIMITATIONS
+.IP \(bu 2
+remote size metadata can be missing or inaccurate
+.IP \(bu 2
+free space is a snapshot and can change after preflight
+.IP \(bu 2
+passing admission is not a reservation and does not guarantee promotion
+will succeed later
 .SH SEE ALSO
 \f[B]wyrmcache\f[R](1), \f[B]CONFIG.md\f[R]
