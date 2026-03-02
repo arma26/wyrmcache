@@ -400,6 +400,31 @@ def _filesystem_identity(path: str) -> int:
     return os.stat(path).st_dev
 
 
+def _group_filesystems(paths: List[str]) -> List[tuple[str, str]]:
+    grouped: List[tuple[str, str]] = []
+    seen_filesystems: set[int] = set()
+    for raw_path in paths:
+        usage_path = _existing_path_for_disk_usage(raw_path)
+        filesystem_id = _filesystem_identity(usage_path)
+        if filesystem_id in seen_filesystems:
+            continue
+        seen_filesystems.add(filesystem_id)
+        grouped.append((raw_path, usage_path))
+    return grouped
+
+
+def _format_bytes(value: int) -> str:
+    if value < 1024:
+        return f"{value}B"
+    units = ("KiB", "MiB", "GiB", "TiB")
+    size = float(value)
+    for unit in units:
+        size /= 1024.0
+        if size < 1024.0 or unit == units[-1]:
+            return f"{size:.1f}{unit}"
+    return f"{value}B"
+
+
 def _workspace_preflight_reason(
     *,
     workspace_name: str,
@@ -453,29 +478,26 @@ def _workspace_preflight_reason(
             len(planned_jobs),
         )
 
-    checked_paths = []
-    seen_filesystems: set[int] = set()
-    for raw_path in (os.path.join(temp_root, ".tmp"), workspace_base):
-        usage_path = _existing_path_for_disk_usage(raw_path)
-        filesystem_id = _filesystem_identity(usage_path)
-        if filesystem_id in seen_filesystems:
-            continue
-        seen_filesystems.add(filesystem_id)
-        checked_paths.append((raw_path, shutil.disk_usage(usage_path)))
+    checked_paths = [
+        (display_path, shutil.disk_usage(usage_path))
+        for display_path, usage_path in _group_filesystems(
+            [os.path.join(temp_root, ".tmp"), workspace_base]
+        )
+    ]
 
     for display_path, usage in checked_paths:
         if min_free_bytes is not None and usage.free < min_free_bytes:
             return (
                 "workspace skipped: "
                 f"below configured minimum free space for {display_path} "
-                f"(free={usage.free} minimum={min_free_bytes})",
+                f"(free={_format_bytes(usage.free)} minimum={_format_bytes(min_free_bytes)})",
                 len(planned_jobs),
             )
         if known_bytes > 0 and usage.free < known_bytes:
             return (
                 "workspace skipped: "
                 f"insufficient free space for {display_path} "
-                f"(free={usage.free} required={known_bytes})",
+                f"(free={_format_bytes(usage.free)} required={_format_bytes(known_bytes)})",
                 len(planned_jobs),
             )
     return None, len(planned_jobs)

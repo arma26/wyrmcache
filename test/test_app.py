@@ -7,6 +7,7 @@ from contextlib import nullcontext
 from unittest import mock
 
 import src.app as app_module
+import src.workspace_runtime as workspace_runtime
 from src.app import _print_job_logs, load_config_file, normalize_config
 from src.app import main as app_main
 from src.core import Plugin, PluginResult, RemoteResource, ResourceListing
@@ -2338,6 +2339,64 @@ class TestWorkspaceFreeSpaceGuard(LoggedTestCase):
 
             self.assertEqual(exit_code, 0)
             self.assertEqual(disk_usage.call_count, 1)
+
+    def test_workspace_admission_groups_same_filesystem_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [
+                os.path.join(tmp, "stage", ".tmp"),
+                os.path.join(tmp, "downloads", WORKSPACE_NAME),
+            ]
+
+            groups = workspace_runtime._group_filesystems(paths)
+
+        self.assertEqual(len(groups), 1)
+
+    def test_workspace_skip_formats_byte_values(self):
+        self.assertEqual(workspace_runtime._format_bytes(512), "512B")
+        self.assertEqual(workspace_runtime._format_bytes(1024), "1.0KiB")
+        self.assertEqual(workspace_runtime._format_bytes(1536), "1.5KiB")
+
+    def test_workspace_skips_on_unknown_size(self):
+        class DummyPlugin(Plugin):
+            name = "spacey"
+
+            def list_resources(self, job, local_state):
+                _ = (job, local_state)
+                return ResourceListing(
+                    resources=[
+                        RemoteResource(
+                            key="sample:artifact",
+                            relative_path="artifact.bin",
+                            remote_version="v1",
+                            meta={},
+                        )
+                    ]
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                global_extra_yaml="workspace_min_free_space: 1GiB\n",
+                jobs_yaml=(
+                    "    jobs:\n"
+                    "      - name: sample\n"
+                    "        plugin: spacey\n"
+                ),
+            )
+
+            def _register(registry):
+                registry.register(DummyPlugin())
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            free = mock.Mock(total=1_000, used=100, free=900)
+            with mock.patch("src.app.register_plugins", side_effect=_register), mock.patch(
+                "src.workspace_runtime.shutil.disk_usage", return_value=free
+            ), mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                exit_code = app_main(["--config", config_path])
+
+            self.assertEqual(exit_code, 0)
+            self.assertIn("free-space estimate incomplete", stderr.getvalue())
 
 
 class TestWorkspaceArtifacts(LoggedTestCase):
