@@ -111,6 +111,39 @@ class TestLoadConfigFile(LoggedTestCase):
 
         self.assertEqual(data["env"]["ROOT"], "default-root")
 
+    def test_workspace_min_free_space_accepts_integer_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                global_extra_yaml="workspace_min_free_space: 1024\n",
+            )
+            data = load_config_file(config_path)
+
+        self.assertEqual(data["workspace_min_free_space"], 1024)
+
+    def test_workspace_min_free_space_accepts_human_size(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = _write_config_file(
+                tmp,
+                global_extra_yaml="workspace_min_free_space: 10GiB\n",
+            )
+            data = load_config_file(config_path)
+
+        self.assertEqual(data["workspace_min_free_space"], 10 * 1024 * 1024 * 1024)
+
+    def test_workspace_min_free_space_rejects_invalid_values(self):
+        invalid_values = ("0", "-1", "12MB", "bogus")
+
+        for value in invalid_values:
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as tmp:
+                config_path = _write_config_file(
+                    tmp,
+                    global_extra_yaml=f"workspace_min_free_space: {value}\n",
+                )
+
+                with self.assertRaises(ValueError):
+                    load_config_file(config_path)
+
     def test_load_config_invalid_top_level(self):
         """Rejects invalid top-level config types."""
         with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as handle:

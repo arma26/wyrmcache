@@ -16,6 +16,13 @@ VERSIONED_JOB_FIELDS = {
     "disable_versioning",
     "use_epoch_dirs",
 }
+BYTE_SIZE_PATTERN = re.compile(r"^(?P<count>\d+)(?P<unit>KiB|MiB|GiB|TiB)?$")
+BYTE_SIZE_UNITS = {
+    "KiB": 1024,
+    "MiB": 1024**2,
+    "GiB": 1024**3,
+    "TiB": 1024**4,
+}
 
 
 def load_config_file(path: str) -> Dict[str, Any]:
@@ -51,6 +58,10 @@ def load_config_file(path: str) -> Dict[str, Any]:
         data.get("keep_failed_builds", False),
         base_env,
     )
+    workspace_min_free_space = _parse_positive_byte_size(
+        _interpolate_config(data.get("workspace_min_free_space"), base_env),
+        field_name="workspace_min_free_space",
+    )
     global_job_defaults = _normalize_global_job_defaults(
         global_frequency,
         global_timeout,
@@ -83,6 +94,7 @@ def load_config_file(path: str) -> Dict[str, Any]:
         "temp_dir": temp_dir,
         "env": global_env,
         "keep_failed_builds": global_keep_failed_builds,
+        "workspace_min_free_space": workspace_min_free_space,
         "notifications": notifications,
         "plugin_config": plugin_config,
         "otel": otel_config,
@@ -583,6 +595,32 @@ def _interpolate_config(value: Any, env: Dict[str, str]) -> Any:
     if isinstance(value, str):
         return _interpolate_string(value, env)
     return value
+
+
+def _parse_positive_byte_size(value: Any, field_name: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError(f"Config {field_name} must be a positive byte size")
+    if isinstance(value, int):
+        if value <= 0:
+            raise ValueError(f"Config {field_name} must be a positive byte size")
+        return value
+    if not isinstance(value, str):
+        raise ValueError(f"Config {field_name} must be a positive byte size")
+
+    match = BYTE_SIZE_PATTERN.fullmatch(value.strip())
+    if not match:
+        raise ValueError(
+            f"Config {field_name} must be an integer bytes value or a binary size like 10GiB"
+        )
+
+    count = int(match.group("count"))
+    if count <= 0:
+        raise ValueError(f"Config {field_name} must be a positive byte size")
+    unit = match.group("unit")
+    multiplier = BYTE_SIZE_UNITS.get(unit, 1)
+    return count * multiplier
 
 
 def _interpolate_string(value: str, env: Dict[str, str]) -> str:

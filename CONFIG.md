@@ -94,6 +94,7 @@ Optional keys:
 - `frequency` (optional): default job frequency for all workspaces/jobs unless overridden.
 - `timeout` (optional): default job timeout for all workspaces/jobs unless overridden.
 - `keep_failed_builds` (optional bool): preserve failed workspace staging runs globally.
+- `workspace_min_free_space` (optional int/string): skip a workspace when any relevant filesystem is below this free-space floor. Accepts integer bytes or binary sizes like `500MiB`, `10GiB`, `2TiB`.
 - `notifications` (optional): list of named notification handlers.
 - `plugin_config` (optional): mapping of plugin names to default fields applied to jobs.
 - `otel` (optional): OpenTelemetry runtime settings.
@@ -134,6 +135,8 @@ workspaces:
         notification_handlers:
           - stdout_notify
 ```
+
+`workspace_min_free_space` is a workspace admission floor, not a reservation. It is checked against the filesystems used for workspace temp and final paths. Omit it to disable the minimum-free-space check.
 
 `plugin_config` behavior:
 
