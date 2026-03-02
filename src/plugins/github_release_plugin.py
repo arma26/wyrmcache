@@ -86,6 +86,17 @@ class GitHubReleasePlugin(Plugin):
                 continue
 
             resource_key = f"{repo}:{name}"
+            expected_bytes = asset.get("size")
+            if isinstance(expected_bytes, bool):
+                expected_bytes = None
+            elif expected_bytes is not None:
+                try:
+                    expected_bytes = int(expected_bytes)
+                except (TypeError, ValueError):
+                    expected_bytes = None
+                else:
+                    if expected_bytes <= 0:
+                        expected_bytes = None
             _append_log(
                 stdout_log_path,
                 f"github_release matched asset: name={name} updated_at={updated_at} url={url}",
@@ -100,6 +111,7 @@ class GitHubReleasePlugin(Plugin):
                         "url": url,
                         "api_url": asset.get("url"),
                         "asset_name": name,
+                        "expected_bytes": expected_bytes,
                         "otel_timings": {},
                         "stdout_log_path": stdout_log_path,
                         "stderr_log_path": stderr_log_path,

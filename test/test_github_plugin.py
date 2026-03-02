@@ -251,6 +251,39 @@ class TestGitHubReleasePlugin(LoggedTestCase):
 
         self.assertTrue(result.updated)
 
+    def test_list_resources_sets_expected_bytes_from_asset_size(self):
+        plugin = GitHubReleasePlugin()
+        job = {
+            "plugin": "github_release",
+            "repo": "owner/repo",
+        }
+
+        release_payload = {
+            "id": 10,
+            "assets": [
+                {
+                    "name": "tool.zip",
+                    "size": 12345,
+                    "updated_at": "2024-01-01T00:00:00Z",
+                    "browser_download_url": "https://example.com/tool.zip",
+                    "url": "https://api.github.com/assets/10",
+                }
+            ],
+        }
+
+        def fake_urlopen(request, timeout=30):
+            _ = timeout
+            url = request.full_url
+            if url.endswith("/releases/latest"):
+                body = json.dumps(release_payload).encode("utf-8")
+                return FakeResponse(body, headers={"ETag": '"etag"'})
+            raise AssertionError(f"unexpected URL: {url}")
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            listing = plugin.list_resources(job, {"versions": {}})
+
+        self.assertEqual(listing.resources[0].meta["expected_bytes"], 12345)
+
     def test_github_plugin_asset_regex_rejects_invalid_list(self):
         plugin = GitHubReleasePlugin()
         job = {
