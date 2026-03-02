@@ -136,7 +136,14 @@ workspaces:
           - stdout_notify
 ```
 
-`workspace_min_free_space` is a workspace admission floor, not a reservation. It is checked against the filesystems used for workspace temp and final paths. Omit it to disable the minimum-free-space check.
+`workspace_min_free_space` is a workspace admission floor, not a reservation. It is checked against the filesystems used for workspace temp and final paths, not each raw path independently. Omit it to disable the minimum-free-space check.
+
+The free-space guard is best-effort and snapshot-based:
+
+- remote size estimates may be missing or inaccurate
+- multiple configured paths may resolve to the same filesystem
+- free space can change after preflight and before promotion
+- a workspace may still fail later if another process consumes disk space or an upstream source misreports size
 
 `plugin_config` behavior:
 

@@ -120,6 +120,19 @@ man -k wyrmcache
 - A versioned artifact at `quickstart/now.txt` inside that epoch.
 - Workspace state in `.state/quickstart/state.json`.
 
+## Workspace free-space guard
+
+Set `workspace_min_free_space` at the top level to require a minimum amount of free space on every filesystem that a workspace can write to. Values accept integer bytes or binary sizes such as `500MiB`, `10GiB`, or `2TiB`.
+
+Before a workspace runs, wyrmcache does a best-effort admission check against the workspace temp and final output filesystems. If the estimated writes do not fit, if any relevant filesystem is below `workspace_min_free_space`, or if size estimation is incomplete under the guarded path, the workspace is skipped, one workspace-level notification is emitted, and later workspaces continue.
+
+Limitations:
+
+- estimates depend on remote metadata such as GitHub asset size or HTTP `Content-Length`
+- checks are per filesystem, not per path, and multiple configured paths may share one filesystem
+- free space is a snapshot taken before execution and can change before promotion
+- a workspace can still fail later if upstream size metadata is missing, wrong, or another process consumes disk space
+
 ## Common next commands
 
 ```bash

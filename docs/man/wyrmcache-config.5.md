@@ -28,6 +28,9 @@ Wyrmcache reads one YAML config that defines global paths, environment defaults,
 `temp_dir`
 : Workspace staging root.
 
+`workspace_min_free_space`
+: Optional free-space floor checked before a workspace starts. Accepts integer bytes or binary sizes such as `500MiB`, `10GiB`, or `2TiB`.
+
 `workspaces`
 : List of workspace mappings.
 
@@ -81,6 +84,24 @@ job.env > workspace.env > workspace.env_file > global.env > process env
 # EXCEPTIONS
 
 Some values are not inherited normally. See `docs/SCOPES.md` for exact exception behavior, including notifications, artifacts, disable_versioning, and runtime lock controls.
+
+# FREE-SPACE ADMISSION
+
+Before a workspace runs, wyrmcache performs a best-effort free-space admission check across the filesystems used for workspace temp and promoted output paths.
+
+A workspace is skipped when:
+
+- estimated writes do not fit on a relevant filesystem
+- a relevant filesystem is below `workspace_min_free_space`
+- size estimation is incomplete for guarded resources
+
+The check is per filesystem, not per raw path string, so multiple configured paths on the same Linux filesystem are grouped together.
+
+# LIMITATIONS
+
+- remote size metadata can be missing or inaccurate
+- free space is a snapshot and can change after preflight
+- passing admission is not a reservation and does not guarantee promotion will succeed later
 
 # SEE ALSO
 
