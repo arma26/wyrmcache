@@ -456,6 +456,8 @@ def _workspace_preflight_reason(
         if not job_type or is_core_action_type(job_type):
             continue
         plugin = registry.get(job_type)
+        if not isinstance(getattr(plugin, "name", None), str):
+            continue
         prepared_job, _ = _prepare_workspace_job_config(
             job,
             run_stage_dir=run_stage_dir,
@@ -467,7 +469,10 @@ def _workspace_preflight_reason(
         local_state = dict(plugin_state)
         local_state["versions"] = dict(plugin_state.get("versions", {}))
         listing = plugin.list_resources(job_config, local_state)
-        for resource in listing.resources:
+        resources = getattr(listing, "resources", None)
+        if not isinstance(resources, list):
+            continue
+        for resource in resources:
             expected_bytes = resource.meta.get("expected_bytes")
             if isinstance(expected_bytes, bool):
                 expected_bytes = None
