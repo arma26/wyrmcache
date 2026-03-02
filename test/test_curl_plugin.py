@@ -243,6 +243,28 @@ class TestCurlPlugin(LoggedTestCase):
         self.assertIn("--retry", seen["get"])
         self.assertIn("2", seen["get"])
 
+    def test_list_resources_sets_expected_bytes_from_content_length(self):
+        plugin = CurlPlugin()
+        job = {
+            "plugin": "curl",
+            "url": "https://example.com/file",
+            "dest": "file.txt",
+        }
+
+        def _run(cmd, capture_output, text, **kwargs):
+            _ = capture_output, text, kwargs
+            header_path = cmd[cmd.index("-D") + 1]
+            with open(header_path, "w", encoding="utf-8") as handle:
+                handle.write("HTTP/1.1 200 OK\n")
+                handle.write("ETag: \"etag\"\n")
+                handle.write("Content-Length: 123\n")
+            return mock.Mock(returncode=0, stderr="", stdout="")
+
+        with mock.patch("subprocess.run", side_effect=_run):
+            listing = plugin.list_resources(job, {"versions": {}})
+
+        self.assertEqual(listing.resources[0].meta["expected_bytes"], 123)
+
     def test_curl_plugin_log_timing_adds_writeout_for_head_and_get(self):
         plugin = CurlPlugin()
         job = {

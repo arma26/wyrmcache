@@ -52,7 +52,7 @@ class CurlPlugin(Plugin):
         curl_args = _normalize_curl_args(job.get("curl_args"))
         timeout = _normalize_timeout(job.get("timeout", job.get("timeout_seconds", 300)))
         log_timing = _normalize_log_timing(job.get("log_timing", False))
-        remote_version, head_timing = _fetch_remote_version(
+        remote_version, expected_bytes, head_timing = _fetch_remote_version(
             url,
             local_version,
             job_env,
@@ -72,6 +72,7 @@ class CurlPlugin(Plugin):
             local_version=local_version,
             meta={
                 "url": url,
+                "expected_bytes": expected_bytes,
                 "env": job_env,
                 "user_agent": user_agent,
                 "curl_args": curl_args,
@@ -152,7 +153,7 @@ def _fetch_remote_version(
     stdout_log_path: Optional[str],
     stderr_log_path: Optional[str],
     cwd: Optional[str],
-) -> tuple[Optional[str], Optional[Dict[str, float | int | str]]]:
+) -> tuple[Optional[str], Optional[int], Optional[Dict[str, float | int | str]]]:
     headers_path = _temp_headers_path()
     try:
         cmd = ["curl", "-sS", "-I", "-L", "-A", user_agent]
@@ -188,10 +189,11 @@ def _fetch_remote_version(
         _safe_remove(headers_path)
 
     status = _parse_status(headers)
+    expected_bytes = _content_length_from_headers(headers)
     if status == 304:
-        return local_version, merged_timing
+        return local_version, expected_bytes, merged_timing
     if status and 200 <= status < 300:
-        return _version_from_headers(headers), merged_timing
+        return _version_from_headers(headers), expected_bytes, merged_timing
     raise RuntimeError(f"unexpected HTTP status: {status}")
 
 
@@ -234,6 +236,19 @@ def _safe_remove(path: str) -> None:
         os.remove(path)
     except FileNotFoundError:
         return
+
+
+def _content_length_from_headers(headers: str) -> Optional[int]:
+    raw_length = _extract_header(headers, "content-length")
+    if raw_length is None:
+        return None
+    try:
+        content_length = int(raw_length)
+    except ValueError:
+        return None
+    if content_length <= 0:
+        return None
+    return content_length
 
 
 def _normalize_curl_args(extra_args: Any) -> list[str]:
