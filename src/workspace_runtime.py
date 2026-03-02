@@ -374,6 +374,7 @@ def _print_trigger_skipped_jobs(
 def _workspace_notification_job_config(
     workspace_name: str,
     jobs: List[Dict[str, Any]],
+    details: Dict[str, Any],
 ) -> Dict[str, Any]:
     notifications = []
     seen_ids: set[int] = set()
@@ -383,7 +384,12 @@ def _workspace_notification_job_config(
                 continue
             seen_ids.add(id(config))
             notifications.append(config)
-    return {"name": workspace_name, "notifications": notifications}
+    return {
+        "name": workspace_name,
+        "notification_scope": "workspace",
+        "notifications": notifications,
+        **details,
+    }
 
 
 def _existing_path_for_disk_usage(path: str) -> str:
@@ -436,7 +442,7 @@ def _workspace_preflight_reason(
     registry: PluginRegistry,
     config: Dict[str, Any],
     notification_queue: NotificationQueue,
-) -> tuple[str | None, int]:
+) -> tuple[str | None, int, Dict[str, Any]]:
     min_free_bytes = config.get("workspace_min_free_space")
     known_bytes = 0
     unknown_resources = 0
@@ -471,11 +477,12 @@ def _workspace_preflight_reason(
             unknown_resources += 1
 
     if known_bytes == 0 and min_free_bytes is None:
-        return None, len(planned_jobs)
+        return None, len(planned_jobs), {}
     if unknown_resources:
         return (
             f"workspace skipped: free-space estimate incomplete for {unknown_resources} resource(s)",
             len(planned_jobs),
+            {},
         )
 
     checked_paths = [
@@ -492,6 +499,11 @@ def _workspace_preflight_reason(
                 f"below configured minimum free space for {display_path} "
                 f"(free={_format_bytes(usage.free)} minimum={_format_bytes(min_free_bytes)})",
                 len(planned_jobs),
+                {
+                    "filesystem_path": display_path,
+                    "free_bytes": usage.free,
+                    "min_free_bytes": min_free_bytes,
+                },
             )
         if known_bytes > 0 and usage.free < known_bytes:
             return (
@@ -499,8 +511,13 @@ def _workspace_preflight_reason(
                 f"insufficient free space for {display_path} "
                 f"(free={_format_bytes(usage.free)} required={_format_bytes(known_bytes)})",
                 len(planned_jobs),
+                {
+                    "filesystem_path": display_path,
+                    "free_bytes": usage.free,
+                    "required_bytes": known_bytes,
+                },
             )
-    return None, len(planned_jobs)
+    return None, len(planned_jobs), {}
 
 
 def _handle_manual_lock_commands(
@@ -934,7 +951,7 @@ def _run_workspace_inner(
     triggers = workspace.get("trigger", [])
     jobs = workspace.get("jobs", [])
     artifacts = workspace.get("artifacts", [])
-    preflight_reason, preflight_skipped = _workspace_preflight_reason(
+    preflight_reason, preflight_skipped, preflight_details = _workspace_preflight_reason(
         workspace_name=workspace_name,
         workspace_base=workspace_base,
         run_stage_dir=run_stage_dir,
@@ -948,7 +965,11 @@ def _run_workspace_inner(
     if preflight_reason is not None:
         print(_colorize(f"{workspace_name}: {preflight_reason}", "yellow"), file=sys.stderr)
         notification_queue.enqueue(
-            _workspace_notification_job_config(workspace_name, [*triggers, *jobs]),
+            _workspace_notification_job_config(
+                workspace_name,
+                [*triggers, *jobs],
+                preflight_details,
+            ),
             result=PluginResult(
                 updated=False,
                 message=preflight_reason,

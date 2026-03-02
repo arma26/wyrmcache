@@ -56,6 +56,12 @@ def format_job_notification_lines(
     error: Optional[Exception],
     transition: Optional[str] = None,
 ) -> List[str]:
+    if job_config.get("notification_scope") == "workspace":
+        return _format_workspace_notification_lines(
+            job_config,
+            result,
+            error,
+        )
     job_name = job_config.get("name", job_config.get("plugin", "job"))
     lines = [f"job: {job_name}"]
     if error is not None:
@@ -73,6 +79,47 @@ def format_job_notification_lines(
     if transition == "failed_to_passing":
         lines.append("transition: failed_to_passing")
     return lines
+
+
+def _format_workspace_notification_lines(
+    job_config: Dict[str, Any],
+    result: Any,
+    error: Optional[Exception],
+) -> List[str]:
+    workspace_name = job_config.get("name", "workspace")
+    lines = [f"workspace: {workspace_name}"]
+    if error is not None:
+        lines.append("status: error")
+        lines.append(f"error: {error}")
+        return lines
+    lines.append("status: skipped")
+    if result is not None:
+        lines.append(f"message: {result.message}")
+    filesystem_path = job_config.get("filesystem_path")
+    if filesystem_path:
+        lines.append(f"filesystem: {filesystem_path}")
+    free_bytes = job_config.get("free_bytes")
+    if isinstance(free_bytes, int):
+        lines.append(f"free: {_format_notification_bytes(free_bytes)}")
+    required_bytes = job_config.get("required_bytes")
+    if isinstance(required_bytes, int):
+        lines.append(f"required: {_format_notification_bytes(required_bytes)}")
+    min_free_bytes = job_config.get("min_free_bytes")
+    if isinstance(min_free_bytes, int):
+        lines.append(f"minimum: {_format_notification_bytes(min_free_bytes)}")
+    return lines
+
+
+def _format_notification_bytes(value: int) -> str:
+    if value < 1024:
+        return f"{value}B"
+    units = ("KiB", "MiB", "GiB", "TiB")
+    size = float(value)
+    for unit in units:
+        size /= 1024.0
+        if size < 1024.0 or unit == units[-1]:
+            return f"{size:.1f}{unit}"
+    return f"{value}B"
 
 
 def chunk_notification_lines(

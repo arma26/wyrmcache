@@ -2291,7 +2291,8 @@ class TestWorkspaceFreeSpaceGuard(LoggedTestCase):
             self.assertEqual(exit_code, 0)
             sender_instance.send.assert_called_once()
             body = sender_instance.send.call_args.kwargs["body"]
-            self.assertIn(f"job: {WORKSPACE_NAME}", body)
+            self.assertIn(f"workspace: {WORKSPACE_NAME}", body)
+            self.assertIn("filesystem:", body)
             self.assertIn("insufficient free space", body)
 
     def test_workspace_preflight_groups_same_linux_filesystem_once(self):

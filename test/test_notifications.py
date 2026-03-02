@@ -42,6 +42,34 @@ class TestNotificationFormatting(unittest.TestCase):
         self.assertIn("status: ok", lines)
         self.assertIn("message: ok", lines)
 
+    def test_free_space_skip_notification_contains_workspace_and_bytes(self):
+        job_config = {
+            "name": "workspace-a",
+            "notification_scope": "workspace",
+            "filesystem_path": "/var/cache/workspace-a",
+            "free_bytes": 100,
+            "required_bytes": 200,
+            "min_free_bytes": 50,
+        }
+        result = type(
+            "Result",
+            (),
+            {
+                "updated": False,
+                "changed": 0,
+                "skipped": 1,
+                "message": "workspace skipped: insufficient free space",
+            },
+        )
+
+        lines = format_job_notification_lines(job_config, result, error=None)
+
+        self.assertIn("workspace: workspace-a", lines)
+        self.assertIn("filesystem: /var/cache/workspace-a", lines)
+        self.assertIn("free: 100B", lines)
+        self.assertIn("required: 200B", lines)
+        self.assertIn("minimum: 50B", lines)
+
     def test_chunk_notification_lines(self):
         lines = [f"line-{index}" for index in range(6)]
         chunks = chunk_notification_lines(lines, max_lines=3, max_chars=100)
