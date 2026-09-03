@@ -2,6 +2,8 @@
 
 Wyrmcache pulls files from the internet and keeps versioned, local snapshots so you can keep working when upstream links change, disappear, or rate-limit.
 
+Status: alpha. The core workflows are tested, but the project is still converging on its public package shape and operator docs.
+
 ## Why this is useful
 
 - Keep offline copies of release assets and docs.
@@ -27,7 +29,7 @@ Wyrmcache pulls files from the internet and keeps versioned, local snapshots so 
 - `copy`: stateless copy of matched files from a local source tree into a destination tree.
 - `move`: stateless move of matched files with atomic destination finalize and source cleanup.
 
-## 2-minute quick start (wheel)
+## 2-minute quick start (source checkout)
 
 1. Create and activate a virtual environment.
 
@@ -36,16 +38,10 @@ uv venv
 source .venv/bin/activate
 ```
 
-2. Install from a wheel.
+2. Install dependencies.
 
 ```bash
-uv pip install dist/wyrmcache-*.whl
-```
-
-Or install the latest release wheel directly:
-
-```bash
-mise run install-wheel
+uv sync
 ```
 
 3. Create `quickstart.yaml`.
@@ -72,10 +68,10 @@ Shortcut:
 mise run quickstart-config
 ```
 
-4. Run it.
+4. Run it from source.
 
 ```bash
-python -m src --config quickstart.yaml
+uv run python -m src --config quickstart.yaml
 ```
 
 5. Confirm files were created.
@@ -84,12 +80,40 @@ python -m src --config quickstart.yaml
 ls -R downloads/quickstart
 ```
 
-6. Verify local manpages installed from wheel.
+6. Validate the config or rerun just one workspace.
+
+```bash
+uv run python -m src.config_check quickstart.yaml
+uv run python -m src --config quickstart.yaml --workspace quickstart
+```
+
+## Wheel quick start
+
+Install from a local wheel build:
+
+```bash
+uv pip install dist/wyrmcache-*.whl
+```
+
+Or install the latest GitHub release wheel directly:
+
+```bash
+mise run install-wheel
+```
+
+Once installed, use the normal CLI entrypoint:
 
 ```bash
 wyrmcache --man
 wyrmcache --man-config
 ```
+
+## Entrypoints
+
+- Installed use: `wyrmcache --config config.yaml`
+- Source checkout use: `uv run python -m src --config config.yaml`
+
+The repository currently ships the importable package as `src`. That is not ideal from a Python convention standpoint, but it is the current public module path. Prefer the installed `wyrmcache` CLI unless you are working from a source checkout.
 
 ## Manpages (if you have never used `man`)
 
@@ -137,25 +161,25 @@ Limitations:
 
 ```bash
 # Run only a single named workspace
-python -m src --config quickstart.yaml --workspace quickstart
+uv run python -m src --config quickstart.yaml --workspace quickstart
 
 # Run with debug logs printed for failed jobs
-python -m src --config quickstart.yaml --debug-job-logs on-error
+uv run python -m src --config quickstart.yaml --debug-job-logs on-error
 
 # Validate config
-python -m src.config_check quickstart.yaml
+uv run python -m src.config_check quickstart.yaml
 
 # Preview a local import into import-capable jobs
-python -m src --config quickstart.yaml --import-assets quickstart ./seed-assets
+uv run python -m src --config quickstart.yaml --import-assets quickstart ./seed-assets
 
 # Execute the import after reviewing matches
-python -m src --config quickstart.yaml --import-assets quickstart ./seed-assets --yes
+uv run python -m src --config quickstart.yaml --import-assets quickstart ./seed-assets --yes
 
 # Execute the import and delete matched source files afterward
-python -m src --config quickstart.yaml --import-assets quickstart ./seed-assets --yes --post-import-delete
+uv run python -m src --config quickstart.yaml --import-assets quickstart ./seed-assets --yes --post-import-delete
 
 # Validate an existing download tree against stored manifests
-python -m src --validate-downloads ./downloads
+uv run python -m src --validate-downloads ./downloads
 
 ```
 
@@ -176,6 +200,8 @@ behavior are documented in [docs/importing-assets.md](docs/importing-assets.md).
 - `0` when all manifests validate
 - `1` when any manifest is missing, mismatched, or malformed
 - `2` when the requested download directory does not exist
+
+Snapshot/state ownership, backup expectations, restore flow, and post-restore validation are documented in [docs/data-continuity.md](docs/data-continuity.md).
 
 ## Release automation
 
@@ -231,7 +257,7 @@ workspaces:
 Run:
 
 ```bash
-python -m src --config your-config.yaml
+uv run python -m src --config your-config.yaml
 ```
 
 Key file plugin options:
@@ -340,7 +366,7 @@ UV_CACHE_DIR=./.uv-cache uv run python -m src --config quickstart.yaml
 ## OpenTelemetry (ready after wheel install)
 
 ```bash
-python -m src --config quickstart.yaml
+uv run python -m src --config quickstart.yaml
 ```
 
 Use `opentelemetry-instrument` as an extra wrapper when you want broader

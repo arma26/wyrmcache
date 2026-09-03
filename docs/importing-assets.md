@@ -35,7 +35,7 @@ directory layout.
 Example:
 
 ```bash
-python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads
+uv run python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads
 ```
 
 The preview:
@@ -51,7 +51,7 @@ Review that output before approving the import.
 Add `--yes` to turn the preview into a real import:
 
 ```bash
-python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads --yes
+uv run python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads --yes
 ```
 
 Without `--yes`, no state-changing work is performed.
@@ -62,7 +62,7 @@ If you want to remove matched source files after a successful import, add
 `--post-import-delete` together with `--yes`:
 
 ```bash
-python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads --yes --post-import-delete
+uv run python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads --yes --post-import-delete
 ```
 
 This cleanup is intentionally conservative:
@@ -124,25 +124,25 @@ Current limits:
 Preview a directory import:
 
 ```bash
-python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads
+uv run python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads
 ```
 
 Approve the directory import:
 
 ```bash
-python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads --yes
+uv run python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads --yes
 ```
 
 Approve the import and delete matched source files after a successful promotion:
 
 ```bash
-python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads --yes --post-import-delete
+uv run python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads --yes --post-import-delete
 ```
 
 Import a single file:
 
 ```bash
-python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads/app.zip --yes
+uv run python -m src --config config.yaml --import-assets stackexchange-zims ~/Downloads/app.zip --yes
 ```
 
 ## Related Docs

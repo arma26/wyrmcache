@@ -76,7 +76,7 @@ loads `content_md5`, and validates the current file content hash.
 Example:
 
 ```bash
-python -m src --validate-downloads ./downloads
+uv run python -m src --validate-downloads ./downloads
 ```
 
 ## Global config
@@ -158,8 +158,7 @@ The free-space guard is best-effort and snapshot-based:
 - `service_name` (optional string): used for `OTEL_SERVICE_NAME` when not already set in env.
 - `instrument_logging` (default `true`): enables Python logging auto-instrumentation.
 
-OTel dependencies are optional and must be installed explicitly:
-`uv sync --extra otel`.
+OTel dependencies are bundled in the default install and wheel path.
 See `docs/OTEL.md` for run commands, exporter env setup, and troubleshooting.
 
 ```yaml

@@ -6,6 +6,14 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+### Changed
+- Reconciled OpenTelemetry docs with bundled runtime dependencies.
+- Reworked README quickstart order so source-checkout usage is the smallest visible first-success path while keeping wheel usage documented.
+- Added contributor and data continuity documentation.
+
+### Fixed
+- Ignored generated TLC state output and common macOS Finder residue in the repo worktree.
+
 ## [0.4.5] - 2026-03-02
 
 ### Added

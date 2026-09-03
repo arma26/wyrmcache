@@ -2,15 +2,9 @@
 
 This guide covers enabling and running Wyrmcache with OpenTelemetry (OTel).
 
-## 1) Install optional dependencies
+## 1) Install dependencies
 
-OTel libraries are optional and excluded from default installs.
-
-```bash
-uv sync --extra otel
-```
-
-Default install remains minimal:
+OTel runtime libraries are bundled in the default install and wheel path.
 
 ```bash
 uv sync
@@ -56,7 +50,7 @@ source .env.local
 ## 4) Run with Wyrmcache's built-in OTel setup
 
 Plain `wyrmcache` and `python -m src` runs can emit Wyrmcache spans directly when
-`otel.enabled: true` is set and the OTel dependencies are installed:
+`otel.enabled: true` is set:
 
 ```bash
 ./.venv/bin/wyrmcache --config config.yaml
@@ -65,7 +59,7 @@ Plain `wyrmcache` and `python -m src` runs can emit Wyrmcache spans directly whe
 or
 
 ```bash
-python -m src --config config.yaml
+uv run python -m src --config config.yaml
 ```
 
 ## 5) Run with the OTel launcher when you need broader auto-instrumentation

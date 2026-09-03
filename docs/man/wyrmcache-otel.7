@@ -1,14 +1,9 @@
 .SH OpenTelemetry Guide
 This guide covers enabling and running Wyrmcache with OpenTelemetry
 (OTel).
-.SS 1) Install optional dependencies
-OTel libraries are optional and excluded from default installs.
-.IP
-.EX
-uv sync \-\-extra otel
-.EE
-.PP
-Default install remains minimal:
+.SS 1) Install dependencies
+OTel runtime libraries are bundled in the default install and wheel
+path.
 .IP
 .EX
 uv sync
@@ -52,8 +47,7 @@ source .env.local
 .EE
 .SS 4) Run with Wyrmcache\(cqs built\-in OTel setup
 Plain \f[CR]wyrmcache\f[R] and \f[CR]python \-m src\f[R] runs can emit
-Wyrmcache spans directly when \f[CR]otel.enabled: true\f[R] is set and
-the OTel dependencies are installed:
+Wyrmcache spans directly when \f[CR]otel.enabled: true\f[R] is set:
 .IP
 .EX
 \&./.venv/bin/wyrmcache \-\-config config.yaml
@@ -62,7 +56,7 @@ the OTel dependencies are installed:
 or
 .IP
 .EX
-python \-m src \-\-config config.yaml
+uv run python \-m src \-\-config config.yaml
 .EE
 .SS 5) Run with the OTel launcher when you need broader auto\-instrumentation
 Use \f[CR]opentelemetry\-instrument\f[R] if you also want

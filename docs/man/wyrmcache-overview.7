@@ -2,6 +2,10 @@
 Wyrmcache pulls files from the internet and keeps versioned, local
 snapshots so you can keep working when upstream links change, disappear,
 or rate\-limit.
+.PP
+Status: alpha.
+The core workflows are tested, but the project is still converging on
+its public package shape and operator docs.
 .SS Why this is useful
 .IP \(bu 2
 Keep offline copies of release assets and docs.
@@ -46,7 +50,7 @@ tree into a destination tree.
 .IP \(bu 2
 \f[CR]move\f[R]: stateless move of matched files with atomic destination
 finalize and source cleanup.
-.SS 2\-minute quick start (wheel)
+.SS 2\-minute quick start (source checkout)
 .IP "1." 3
 Create and activate a virtual environment.
 .IP
@@ -55,16 +59,10 @@ uv venv
 source .venv/bin/activate
 .EE
 .IP "2." 3
-Install from a wheel.
+Install dependencies.
 .IP
 .EX
-uv pip install dist/wyrmcache\-*.whl
-.EE
-.PP
-Or install the latest release wheel directly:
-.IP
-.EX
-mise run install\-wheel
+uv sync
 .EE
 .IP "3." 3
 Create \f[CR]quickstart.yaml\f[R].
@@ -91,10 +89,10 @@ Shortcut:
 mise run quickstart\-config
 .EE
 .IP "4." 3
-Run it.
+Run it from source.
 .IP
 .EX
-python \-m src \-\-config quickstart.yaml
+uv run python \-m src \-\-config quickstart.yaml
 .EE
 .IP "5." 3
 Confirm files were created.
@@ -103,12 +101,43 @@ Confirm files were created.
 ls \-R downloads/quickstart
 .EE
 .IP "6." 3
-Verify local manpages installed from wheel.
+Validate the config or rerun just one workspace.
+.IP
+.EX
+uv run python \-m src.config_check quickstart.yaml
+uv run python \-m src \-\-config quickstart.yaml \-\-workspace quickstart
+.EE
+.SS Wheel quick start
+Install from a local wheel build:
+.IP
+.EX
+uv pip install dist/wyrmcache\-*.whl
+.EE
+.PP
+Or install the latest GitHub release wheel directly:
+.IP
+.EX
+mise run install\-wheel
+.EE
+.PP
+Once installed, use the normal CLI entrypoint:
 .IP
 .EX
 wyrmcache \-\-man
 wyrmcache \-\-man\-config
 .EE
+.SS Entrypoints
+.IP \(bu 2
+Installed use: \f[CR]wyrmcache \-\-config config.yaml\f[R]
+.IP \(bu 2
+Source checkout use:
+\f[CR]uv run python \-m src \-\-config config.yaml\f[R]
+.PP
+The repository currently ships the importable package as \f[CR]src\f[R].
+That is not ideal from a Python convention standpoint, but it is the
+current public module path.
+Prefer the installed \f[CR]wyrmcache\f[R] CLI unless you are working
+from a source checkout.
 .SS Manpages (if you have never used \f[CR]man\f[R])
 .IP "1." 3
 Open a page:
@@ -175,25 +204,25 @@ wrong, or another process consumes disk space
 .IP
 .EX
 \f[I]# Run only a single named workspace\f[R]
-python \-m src \-\-config quickstart.yaml \-\-workspace quickstart
+uv run python \-m src \-\-config quickstart.yaml \-\-workspace quickstart
 
 \f[I]# Run with debug logs printed for failed jobs\f[R]
-python \-m src \-\-config quickstart.yaml \-\-debug\-job\-logs on\-error
+uv run python \-m src \-\-config quickstart.yaml \-\-debug\-job\-logs on\-error
 
 \f[I]# Validate config\f[R]
-python \-m src.config_check quickstart.yaml
+uv run python \-m src.config_check quickstart.yaml
 
 \f[I]# Preview a local import into import\-capable jobs\f[R]
-python \-m src \-\-config quickstart.yaml \-\-import\-assets quickstart ./seed\-assets
+uv run python \-m src \-\-config quickstart.yaml \-\-import\-assets quickstart ./seed\-assets
 
 \f[I]# Execute the import after reviewing matches\f[R]
-python \-m src \-\-config quickstart.yaml \-\-import\-assets quickstart ./seed\-assets \-\-yes
+uv run python \-m src \-\-config quickstart.yaml \-\-import\-assets quickstart ./seed\-assets \-\-yes
 
 \f[I]# Execute the import and delete matched source files afterward\f[R]
-python \-m src \-\-config quickstart.yaml \-\-import\-assets quickstart ./seed\-assets \-\-yes \-\-post\-import\-delete
+uv run python \-m src \-\-config quickstart.yaml \-\-import\-assets quickstart ./seed\-assets \-\-yes \-\-post\-import\-delete
 
 \f[I]# Validate an existing download tree against stored manifests\f[R]
-python \-m src \-\-validate\-downloads ./downloads
+uv run python \-m src \-\-validate\-downloads ./downloads
 .EE
 .PP
 \f[CR]\-\-import\-assets\f[R] is dry\-run by default and supports
@@ -223,6 +252,9 @@ manifest path
 \f[CR]1\f[R] when any manifest is missing, mismatched, or malformed
 .IP \(bu 2
 \f[CR]2\f[R] when the requested download directory does not exist
+.PP
+Snapshot/state ownership, backup expectations, restore flow, and
+post\-restore validation are documented in docs/data\-continuity.md.
 .SS Release automation
 GitHub releases are published from \f[CR]v*\f[R] tags by
 \f[CR].github/workflows/release\-wheel.yml\f[R].
@@ -279,7 +311,7 @@ workspaces\f[B]:\f[R]
 Run:
 .IP
 .EX
-python \-m src \-\-config your\-config.yaml
+uv run python \-m src \-\-config your\-config.yaml
 .EE
 .PP
 Key file plugin options: \- \f[CR]dry_run: true\f[R] validates and
@@ -391,7 +423,7 @@ UV_CACHE_DIR=./.uv\-cache uv run python \-m src \-\-config quickstart.yaml
 .SS OpenTelemetry (ready after wheel install)
 .IP
 .EX
-python \-m src \-\-config quickstart.yaml
+uv run python \-m src \-\-config quickstart.yaml
 .EE
 .PP
 Use \f[CR]opentelemetry\-instrument\f[R] as an extra wrapper when you

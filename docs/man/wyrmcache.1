@@ -48,17 +48,21 @@ Required for state\-changing imports.
 \f[B]\(enpost\-import\-delete\f[R]
 After a successful approved import, remove only the matched source files
 that were
+.RS
 actually imported.
+.RE
 .TP
 \f[B]\(envalidate\-downloads\f[R] DOWNLOAD_DIR
 Read\-only manifest audit.
 Scans for \f[CR]manifest\-*.json\f[R], validates \f[CR]content_md5\f[R],
+.RS
 prefers an adjacent sibling asset, then \f[CR]relative_path\f[R]
 resolved from the manifest
 location, only falls back to \f[CR]final_path\f[R] for older manifests,
 validates manifests
 concurrently, and prints one line per manifest result in sorted order by
 default.
+.RE
 .TP
 \f[B]\(enman\f[R]
 Print CLI manpage command and installed path, then exit.
