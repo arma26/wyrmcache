@@ -74,6 +74,20 @@ class TestStateStore(LoggedTestCase):
             with open(dest, "r", encoding="utf-8") as handle:
                 self.assertEqual(handle.read(), "data")
 
+    def test_download_to_temp_uses_visible_unique_filenames(self):
+        """Temporary files must not acquire hidden flags from dot-prefixed names."""
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = os.path.join(tmp, "asset.bin")
+            for temp_root in (None, os.path.join(tmp, "staging")):
+                with self.subTest(temp_root=temp_root):
+                    first = download_to_temp(dest, temp_root, "job")
+                    second = download_to_temp(dest, temp_root, "job")
+                    self.assertFalse(os.path.basename(first).startswith("."))
+                    self.assertFalse(os.path.basename(second).startswith("."))
+                    self.assertNotEqual(first, second)
+                    self.assertTrue(os.path.isfile(first))
+                    self.assertTrue(os.path.isfile(second))
+
     def test_atomic_replace_falls_back_when_hard_links_are_unsupported(self):
         with tempfile.TemporaryDirectory() as tmp:
             dest = os.path.join(tmp, "file.txt")

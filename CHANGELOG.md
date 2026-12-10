@@ -6,6 +6,11 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+## [0.4.8] - 2026-12-10
+
+### Fixed
+- Use non-dot temporary download filenames so ExFAT copy fallback does not carry a hidden flag onto finalized assets.
+
 ## [0.4.7] - 2026-12-10
 
 ### Added

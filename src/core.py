@@ -262,7 +262,7 @@ def download_to_temp(path: str, temp_root: Optional[str], job_name: str) -> str:
     else:
         directory = os.path.dirname(path)
     ensure_dir(directory)
-    handle, temp_path = tempfile.mkstemp(prefix=".download-", dir=directory)
+    handle, temp_path = tempfile.mkstemp(prefix="wyrmcache-download-", dir=directory)
     os.close(handle)
     return temp_path
 
