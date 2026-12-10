@@ -9,6 +9,23 @@ from .otel import normalize_otel_config
 
 REQUIRED_GLOBAL_KEYS = ("workspace_root", "state_dir", "temp_dir", "workspaces")
 REQUIRED_WORKSPACE_KEYS = ("name",)
+CLI_CONFIG_TYPES = {
+    "allow_multiple_prunes": bool,
+    "ignore_lockfile": bool,
+    "lock": bool,
+    "unlock": bool,
+    "debug_job_logs": str,
+    "import_assets": list,
+    "validate_downloads": str,
+    "yes": bool,
+    "post_import_delete": bool,
+    "man": bool,
+    "man_config": bool,
+    "man_plugins": bool,
+    "workspace": str,
+    "help": bool,
+    "version": bool,
+}
 VERSIONED_JOB_FIELDS = {
     "keep_versions",
     "protected_versions",
@@ -36,8 +53,18 @@ def load_config_file(path: str) -> Dict[str, Any]:
     if os.path.isdir(path):
         raise ValueError(f"Config path must be a file: {path}")
 
+    class ConfigLoader(yaml.SafeLoader):
+        def construct_mapping(self, node, deep=False):
+            self.flatten_mapping(node)
+            for key, _ in node.value:
+                # Keep option names such as `yes` as strings, without changing
+                # YAML boolean values or enabling arbitrary object construction.
+                if key.tag == "tag:yaml.org,2002:bool":
+                    key.tag = "tag:yaml.org,2002:str"
+            return super().construct_mapping(node, deep=deep)
+
     with open(path, "r", encoding="utf-8") as handle:
-        data = yaml.safe_load(handle) or {}
+        data = yaml.load(handle, Loader=ConfigLoader) or {}
     if not isinstance(data, dict):
         raise ValueError("Config must be a mapping at the top level")
 
@@ -45,6 +72,7 @@ def load_config_file(path: str) -> Dict[str, Any]:
 
     global_env = _normalize_env(data.get("env"), os.environ)
     base_env = _merge_env(os.environ, global_env)
+    cli_options = _normalize_cli_options(data, base_env)
 
     workspace_root = _interpolate_config(data["workspace_root"], base_env)
     state_dir = _interpolate_config(data["state_dir"], base_env)
@@ -99,7 +127,26 @@ def load_config_file(path: str) -> Dict[str, Any]:
         "plugin_config": plugin_config,
         "otel": otel_config,
         "workspaces": workspaces,
+        **cli_options,
     }
+
+
+def _normalize_cli_options(data: Dict[Any, Any], env: Dict[str, str]) -> Dict[str, Any]:
+    options = {}
+    for key, expected_type in CLI_CONFIG_TYPES.items():
+        if key not in data:
+            continue
+        value = _interpolate_config(data[key], env)
+        if not isinstance(value, expected_type):
+            raise ValueError(f"Config {key} must be a {expected_type.__name__}")
+        if key == "debug_job_logs" and value not in ("off", "on-error", "always"):
+            raise ValueError("Config debug_job_logs must be off, on-error, or always")
+        if key == "import_assets" and (
+            len(value) != 2 or not all(isinstance(item, str) and item for item in value)
+        ):
+            raise ValueError("Config import_assets must contain [WORKSPACE, SOURCE_DIR] strings")
+        options[key] = value
+    return options
 
 
 def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:

@@ -34,8 +34,69 @@ Environment variables are merged with priority: job > workspace > global.
 
 ## Config file
 
-`--config` must point to a single YAML file. The file contains required global
-settings and a list of workspaces.
+Pass a single YAML file as `wyrmcache config.yaml` or
+`wyrmcache --config config.yaml`. Do not supply both forms. With no path,
+`config.yaml` is used. The file contains required global settings and a list of
+workspaces. A first line of `#!/usr/bin/env wyrmcache` is a YAML comment and lets
+an executable config run directly when `wyrmcache` is installed on `PATH`.
+
+## CLI options in YAML
+
+Every execution or display option can also be a top-level YAML key. Replace
+hyphens with underscores; do not include leading `--`.
+
+| YAML key | Value | CLI equivalent |
+| --- | --- | --- |
+| `allow_multiple_prunes` | boolean | `--allow-multiple-prunes` |
+| `ignore_lockfile` | boolean | `--ignore-lockfile` |
+| `lock` | boolean | `--lock` |
+| `unlock` | boolean | `--unlock` |
+| `debug_job_logs` | `"off"`, `on-error`, or `always` | `--debug-job-logs` |
+| `workspace` | workspace name string | `--workspace` |
+| `import_assets` | `[WORKSPACE, SOURCE_DIR]`, two strings | `--import-assets` |
+| `validate_downloads` | directory string | `--validate-downloads` |
+| `"yes"` | boolean | `--yes` |
+| `post_import_delete` | boolean | `--post-import-delete` |
+| `man` | boolean | `--man` |
+| `man_config` | boolean | `--man-config` |
+| `man_plugins` | boolean | `--man-plugins` |
+| `help` | boolean | `--help` |
+| `version` | boolean | `--version` |
+
+Precedence is **explicit CLI > YAML > built-in default**. Existing boolean flags
+also accept their negative form (`--no-lock`, `--no-yes`,
+`--no-post-import-delete`, etc.) to override YAML `true`. Help and version retain
+their immediate CLI exit behavior. The `config` selector is a bootstrap argument,
+not a YAML redirect: the file must be selected before its contents can be read.
+
+Use YAML booleans (`true`/`false`), not quoted boolean strings. Quote `"off"`:
+PyYAML otherwise treats it as a boolean. Quoting the `"yes"` key is recommended;
+the unquoted `yes` spelling is also supported. Option values support the same
+global environment interpolation as other config values. Invalid types, log
+modes, and import argument counts are errors before any jobs run.
+
+```yaml
+#!/usr/bin/env wyrmcache
+workspace_root: ./downloads
+state_dir: ./.state
+temp_dir: ./.state/tmp
+workspace: quickstart
+debug_job_logs: on-error
+ignore_lockfile: false
+workspaces:
+  - name: quickstart
+    jobs: []
+```
+
+After `chmod +x config.yaml`, run `./config.yaml`, or override a setting with
+`./config.yaml --debug-job-logs always`. Relative paths retain their existing
+current-working-directory semantics; executing a config does not change directories.
+
+The same mode conflicts apply regardless of where an option was supplied.
+**A config containing `"yes": true` approves state-changing imports, and
+`post_import_delete: true` additionally requests deletion after a successful
+import.** These are active instructions, not metadata; only execute trusted
+configs. Import remains a dry-run unless approved by YAML or CLI.
 
 ## Local import behavior
 

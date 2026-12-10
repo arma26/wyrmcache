@@ -110,10 +110,48 @@ wyrmcache --man-config
 
 ## Entrypoints
 
-- Installed use: `wyrmcache --config config.yaml`
-- Source checkout use: `uv run python -m src --config config.yaml`
+- Installed use: `wyrmcache config.yaml` (or `wyrmcache --config config.yaml`)
+- Source checkout use: `uv run python -m src config.yaml`
 
 The repository currently ships the importable package as `src`. That is not ideal from a Python convention standpoint, but it is the current public module path. Prefer the installed `wyrmcache` CLI unless you are working from a source checkout.
+
+## Executable YAML configs
+
+With `wyrmcache` installed on your `PATH`, a config can be its own executable:
+
+```yaml
+#!/usr/bin/env wyrmcache
+workspace_root: ./downloads
+state_dir: ./.state
+temp_dir: ./.state/tmp
+workspace: quickstart
+debug_job_logs: on-error
+ignore_lockfile: false
+workspaces:
+  - name: quickstart
+    jobs:
+      - shell:
+          name: hello
+          command: "printf 'hello\\n'"
+          output: false
+```
+
+Save it as `quickstart.yaml`, then run:
+
+```bash
+chmod +x quickstart.yaml
+./quickstart.yaml
+./quickstart.yaml --debug-job-logs always
+```
+
+CLI options are also top-level YAML keys, using underscores instead of hyphens.
+Explicit CLI values override YAML, which overrides built-in defaults. Boolean
+flags accept `--no-…` to override a YAML `true`, for example
+`./quickstart.yaml --no-ignore-lockfile`. Config selection itself stays on the
+command line: use either the positional path or `--config`, not both.
+Relative runtime paths still resolve from the current working directory; the
+shebang does not change directories. See [CONFIG.md](CONFIG.md#cli-options-in-yaml)
+for every key and the state-changing option warnings.
 
 ## Manpages (if you have never used `man`)
 

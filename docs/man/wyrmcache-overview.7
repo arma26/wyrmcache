@@ -128,16 +128,56 @@ wyrmcache \-\-man\-config
 .EE
 .SS Entrypoints
 .IP \(bu 2
-Installed use: \f[CR]wyrmcache \-\-config config.yaml\f[R]
+Installed use: \f[CR]wyrmcache config.yaml\f[R] (or
+\f[CR]wyrmcache \-\-config config.yaml\f[R])
 .IP \(bu 2
-Source checkout use:
-\f[CR]uv run python \-m src \-\-config config.yaml\f[R]
+Source checkout use: \f[CR]uv run python \-m src config.yaml\f[R]
 .PP
 The repository currently ships the importable package as \f[CR]src\f[R].
 That is not ideal from a Python convention standpoint, but it is the
 current public module path.
 Prefer the installed \f[CR]wyrmcache\f[R] CLI unless you are working
 from a source checkout.
+.SS Executable YAML configs
+With \f[CR]wyrmcache\f[R] installed on your \f[CR]PATH\f[R], a config
+can be its own executable:
+.IP
+.EX
+\f[I]#!/usr/bin/env wyrmcache\f[R]
+workspace_root\f[B]:\f[R] ./downloads
+state_dir\f[B]:\f[R] ./.state
+temp_dir\f[B]:\f[R] ./.state/tmp
+workspace\f[B]:\f[R] quickstart
+debug_job_logs\f[B]:\f[R] on\-error
+ignore_lockfile\f[B]:\f[R] false
+workspaces\f[B]:\f[R]
+  \f[B]\-\f[R] name\f[B]:\f[R] quickstart
+    jobs\f[B]:\f[R]
+      \f[B]\-\f[R] shell\f[B]:\f[R]
+          name\f[B]:\f[R] hello
+          command\f[B]:\f[R] \(dqprintf \(aqhello\(rs\(rsn\(aq\(dq
+          output\f[B]:\f[R] false
+.EE
+.PP
+Save it as \f[CR]quickstart.yaml\f[R], then run:
+.IP
+.EX
+chmod +x quickstart.yaml
+\&./quickstart.yaml
+\&./quickstart.yaml \-\-debug\-job\-logs always
+.EE
+.PP
+CLI options are also top\-level YAML keys, using underscores instead of
+hyphens.
+Explicit CLI values override YAML, which overrides built\-in defaults.
+Boolean flags accept \f[CR]\-\-no\-\&...\f[R] to override a YAML
+\f[CR]true\f[R], for example
+\f[CR]./quickstart.yaml \-\-no\-ignore\-lockfile\f[R].
+Config selection itself stays on the command line: use either the
+positional path or \f[CR]\-\-config\f[R], not both.
+Relative runtime paths still resolve from the current working directory;
+the shebang does not change directories.
+See CONFIG.md for every key and the state\-changing option warnings.
 .SS Manpages (if you have never used \f[CR]man\f[R])
 .IP "1." 3
 Open a page:

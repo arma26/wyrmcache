@@ -12,7 +12,7 @@ wyrmcache - versioned offline asset runner with plugin jobs
 # SYNOPSIS
 
 **wyrmcache**
-\[**--config** PATH\]
+\[CONFIG \| **--config** PATH\]
 \[**--allow-multiple-prunes**\]
 \[**--ignore-lockfile**\]
 \[**--lock** \| **--unlock**\]
@@ -28,6 +28,18 @@ wyrmcache - versioned offline asset runner with plugin jobs
 # DESCRIPTION
 
 **wyrmcache** executes workspace jobs, stages outputs, and promotes versioned epochs when configured artifacts change.
+
+Pass the YAML path as the only argument, or use **--config**, but not both.
+With no path, *config.yaml* is used. An executable YAML file can start with
+`#!/usr/bin/env wyrmcache` and run directly when wyrmcache is on PATH.
+
+Execution and display options also accept top-level YAML keys, replacing hyphens
+with underscores. For example, `workspace: quickstart`, `debug_job_logs: on-error`,
+and `ignore_lockfile: false`. Explicit CLI values override YAML, then built-in
+defaults. Boolean flags accept a negative **--no-** form to override YAML true.
+Config selection itself is CLI-only; YAML does not redirect to another file.
+Relative paths still resolve from the current working directory.
+See **wyrmcache-config**(5) for all option keys and import safety warnings.
 
 # OPTIONS
 

@@ -17,6 +17,35 @@ wyrmcache-config - YAML configuration format for wyrmcache
 
 Wyrmcache reads one YAML config that defines global paths, environment defaults, and one or more workspaces containing jobs.
 
+# EXECUTABLE CONFIGS AND CLI OPTIONS
+
+Use `wyrmcache config.yaml` or `wyrmcache --config config.yaml`, not both.
+With no path, `config.yaml` is used. An executable config can begin with
+`#!/usr/bin/env wyrmcache` when wyrmcache is installed on PATH.
+
+CLI options are top-level YAML keys with underscores instead of hyphens:
+
+- Booleans: `allow_multiple_prunes`, `ignore_lockfile`, `lock`, `unlock`,
+  `"yes"`, `post_import_delete`, `man`, `man_config`, `man_plugins`, `help`, `version`.
+- Strings: `workspace`, `validate_downloads`.
+- `debug_job_logs`: `"off"`, `on-error`, or `always`.
+- `import_assets`: `[WORKSPACE, SOURCE_DIR]`, exactly two strings.
+
+Explicit CLI values override YAML, which overrides built-in defaults. Boolean
+flags accept negative forms such as `--no-ignore-lockfile` and `--no-yes`.
+The `config` selector is a CLI bootstrap argument, not a YAML redirect.
+CLI help and version still exit immediately without requiring a config.
+Relative paths retain current-working-directory semantics; no implicit chdir occurs.
+
+Use real YAML booleans. Quote `"off"` and preferably the `"yes"` key;
+unquoted `yes` is also supported. Values support global environment interpolation.
+Invalid option types, log modes, import argument counts, and conflicting modes
+are rejected before jobs run.
+
+Warning: `"yes": true` approves state-changing imports, and
+`post_import_delete: true` requests source deletion after a successful import.
+Only execute trusted configs. Without approval, import remains a dry-run.
+
 # REQUIRED GLOBAL KEYS
 
 `workspace_root`

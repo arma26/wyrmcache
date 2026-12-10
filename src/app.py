@@ -6,7 +6,7 @@ import sysconfig
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
-from .config_loader import load_config_file, normalize_config
+from .config_loader import CLI_CONFIG_TYPES, load_config_file, normalize_config
 from .core import PluginRegistry, iter_manifest_paths, run_job, run_typed_job, validate_manifest_file
 from .job_types import job_type_for_config
 from .notifications import build_notification_sender
@@ -202,30 +202,33 @@ def main(argv: list[str] | None = None) -> int:
     except importlib.metadata.PackageNotFoundError:
         _version = "unknown"
     parser = argparse.ArgumentParser(description=f"Wyrmcache {_version} — lean downloader with plugin architecture")
+    parser.add_argument("config_path", nargs="?", metavar="CONFIG", help="Path to config file")
     parser.add_argument(
-        "--config", default="config.yaml", help="Path to config file"
+        "--config", help="Path to config file (default: config.yaml)"
     )
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {_version}"
     )
+    parser.add_argument("--no-help", dest="help", action="store_false", help="Override help: true in YAML")
+    parser.add_argument("--no-version", dest="version", action="store_false", help="Override version: true in YAML")
     parser.add_argument(
         "--allow-multiple-prunes",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         help="Allow pruning more than one version in a single run",
     )
     parser.add_argument(
         "--ignore-lockfile",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         help="Ignore an existing lockfile and run anyway",
     )
     parser.add_argument(
         "--lock",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         help="Create a manual lockfile and exit without running jobs",
     )
     parser.add_argument(
         "--unlock",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         help="Remove a manual lockfile and exit without running jobs",
     )
     parser.add_argument(
@@ -247,27 +250,27 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--yes",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         help="Execute destructive or state-changing import actions without dry-run preview",
     )
     parser.add_argument(
         "--post-import-delete",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         help="Remove successfully imported source files after an approved import run",
     )
     parser.add_argument(
         "--man",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         help="Show CLI manpage location and usage, then exit",
     )
     parser.add_argument(
         "--man-config",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         help="Show config manpage location and usage, then exit",
     )
     parser.add_argument(
         "--man-plugins",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         help="Show plugin manpage location and plugin docs path, then exit",
     )
     parser.add_argument(
@@ -275,7 +278,13 @@ def main(argv: list[str] | None = None) -> int:
         metavar="WORKSPACE",
         help="Run only the named workspace",
     )
+    parser.set_defaults(**{
+        key: False for key, value_type in CLI_CONFIG_TYPES.items() if value_type is bool
+    })
     args = parser.parse_args(argv)
+    if args.config_path is not None and args.config is not None:
+        parser.error("Use either CONFIG or --config, not both")
+    args.config = args.config or args.config_path or "config.yaml"
     if args.man or args.man_config or args.man_plugins:
         _print_manpage_help(
             show_cli=args.man,
@@ -283,6 +292,32 @@ def main(argv: list[str] | None = None) -> int:
             show_plugins=args.man_plugins,
         )
         return 0
+
+    config = None
+    if os.path.exists(args.config) or not args.validate_downloads:
+        try:
+            config = load_config_file(args.config)
+        except ValueError as exc:
+            print(_colorize(str(exc), "red"), file=sys.stderr)
+            return 2
+        config_path = args.config
+        # argparse only replaces namespace values for options explicitly supplied.
+        args = parser.parse_args(
+            argv,
+            namespace=argparse.Namespace(**{
+                key: config[key] for key in CLI_CONFIG_TYPES if key in config
+            }),
+        )
+        args.config = config_path
+        if getattr(args, "help", False):
+            parser.print_help()
+            return 0
+        if getattr(args, "version", False):
+            print(f"{parser.prog} {_version}")
+            return 0
+        if args.man or args.man_config or args.man_plugins:
+            _print_manpage_help(args.man, args.man_config, args.man_plugins)
+            return 0
 
     if args.lock and args.unlock:
         print(_colorize("Cannot use --lock and --unlock together", "red"), file=sys.stderr)
@@ -303,20 +338,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
     if args.validate_downloads:
-        tracer = None
-        if os.path.exists(args.config):
-            try:
-                config = load_config_file(args.config)
-            except ValueError as exc:
-                print(_colorize(str(exc), "red"), file=sys.stderr)
-                return 2
-            tracer = init_otel(config.get("otel", {}))
+        tracer = init_otel(config.get("otel", {})) if config is not None else None
         return _validate_downloads(args.validate_downloads, tracer)
-    try:
-        config = load_config_file(args.config)
-    except ValueError as exc:
-        print(_colorize(str(exc), "red"), file=sys.stderr)
-        return 2
+    assert config is not None
     tracer = init_otel(config.get("otel", {}))
     destination_errors = _validate_destination_preflight(config)
     if destination_errors:

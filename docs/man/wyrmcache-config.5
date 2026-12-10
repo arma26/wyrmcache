@@ -6,6 +6,50 @@ wyrmcache\-config \- YAML configuration format for wyrmcache
 .SH DESCRIPTION
 Wyrmcache reads one YAML config that defines global paths, environment
 defaults, and one or more workspaces containing jobs.
+.SH EXECUTABLE CONFIGS AND CLI OPTIONS
+Use \f[CR]wyrmcache config.yaml\f[R] or
+\f[CR]wyrmcache \-\-config config.yaml\f[R], not both.
+With no path, \f[CR]config.yaml\f[R] is used.
+An executable config can begin with \f[CR]#!/usr/bin/env wyrmcache\f[R]
+when wyrmcache is installed on PATH.
+.PP
+CLI options are top\-level YAML keys with underscores instead of
+hyphens:
+.IP \(bu 2
+Booleans: \f[CR]allow_multiple_prunes\f[R], \f[CR]ignore_lockfile\f[R],
+\f[CR]lock\f[R], \f[CR]unlock\f[R], \f[CR]\(dqyes\(dq\f[R],
+\f[CR]post_import_delete\f[R], \f[CR]man\f[R], \f[CR]man_config\f[R],
+\f[CR]man_plugins\f[R], \f[CR]help\f[R], \f[CR]version\f[R].
+.IP \(bu 2
+Strings: \f[CR]workspace\f[R], \f[CR]validate_downloads\f[R].
+.IP \(bu 2
+\f[CR]debug_job_logs\f[R]: \f[CR]\(dqoff\(dq\f[R], \f[CR]on\-error\f[R],
+or \f[CR]always\f[R].
+.IP \(bu 2
+\f[CR]import_assets\f[R]: \f[CR][WORKSPACE, SOURCE_DIR]\f[R], exactly
+two strings.
+.PP
+Explicit CLI values override YAML, which overrides built\-in defaults.
+Boolean flags accept negative forms such as
+\f[CR]\-\-no\-ignore\-lockfile\f[R] and \f[CR]\-\-no\-yes\f[R].
+The \f[CR]config\f[R] selector is a CLI bootstrap argument, not a YAML
+redirect.
+CLI help and version still exit immediately without requiring a config.
+Relative paths retain current\-working\-directory semantics; no implicit
+chdir occurs.
+.PP
+Use real YAML booleans.
+Quote \f[CR]\(dqoff\(dq\f[R] and preferably the \f[CR]\(dqyes\(dq\f[R]
+key; unquoted \f[CR]yes\f[R] is also supported.
+Values support global environment interpolation.
+Invalid option types, log modes, import argument counts, and conflicting
+modes are rejected before jobs run.
+.PP
+Warning: \f[CR]\(dqyes\(dq: true\f[R] approves state\-changing imports,
+and \f[CR]post_import_delete: true\f[R] requests source deletion after a
+successful import.
+Only execute trusted configs.
+Without approval, import remains a dry\-run.
 .SH REQUIRED GLOBAL KEYS
 .TP
 \f[CR]workspace_root\f[R]
