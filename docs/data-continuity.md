@@ -52,6 +52,37 @@ Use it:
 - after detecting possible local corruption
 - before deleting older backup copies
 
+## Known issue: ExFAT assets hidden in Finder
+
+On macOS with an ExFAT volume, an asset can exist beside its manifest but be
+invisible in Finder because the asset has the filesystem `hidden` flag. This is
+a visibility flag, not a Unix permission or evidence that the download is missing.
+
+Dot-prefixed temporary filenames such as `.download-...` can acquire that flag.
+When hard links are unsupported, Wyrmcache's finalization falls back to
+`shutil.copy2()`, which preserves metadata, including the temporary file's flags.
+The resulting normally named asset can therefore remain hidden, while its
+directly created manifest remains visible.
+
+Wyrmcache **0.4.8** uses non-dot `wyrmcache-download-...` temporary filenames to
+prevent this path for new downloads. Preserve that naming rule in custom download
+code too: changing `temp_dir` alone does not fix a dot-prefixed temporary filename.
+A hidden parent directory such as `.state` does **not** give its children their
+own hidden flag, although the parent itself is hidden from normal Finder views.
+
+The fix does not automatically repair older assets. To inspect an affected file,
+substitute its actual path below:
+
+```bash
+ls -lO "/path/to/asset"
+```
+
+A `hidden` entry in the flags column confirms the visibility flag. In Finder,
+press **Command-Shift-period** to reveal hidden items without changing file flags.
+For a repair, first record original flags and identify assets through their
+adjacent manifests; clear only the asset's hidden flag and verify the other flags
+are unchanged. Do not recursively unhide an entire volume or hidden state folders.
+
 ## Handling bad or partial state
 
 - Missing or mismatched manifests indicate the stored artifact no longer matches recorded metadata.

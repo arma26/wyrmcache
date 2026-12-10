@@ -146,7 +146,7 @@ Required keys:
 
 - `workspace_root` (required): root directory for finalized downloads.
 - `state_dir` (required): root directory for state and lockfiles.
-- `temp_dir` (required): root directory for temp downloads before moving to `workspace_root`.
+- `temp_dir` (required): root directory for temp downloads before moving to `workspace_root`. On macOS/ExFAT, keep temporary filenames non-dot-prefixed even when this directory is visible: metadata-preserving copies can carry a temporary file's hidden flag to the final asset. See the Data Continuity Guide's **Known issue: ExFAT assets hidden in Finder** section for diagnosis and version history.
 - `workspaces` (required): list of workspace mappings.
 
 Optional keys:

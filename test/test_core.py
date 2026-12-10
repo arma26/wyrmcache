@@ -76,6 +76,11 @@ class TestStateStore(LoggedTestCase):
 
     def test_download_to_temp_uses_visible_unique_filenames(self):
         """Temporary files must not acquire hidden flags from dot-prefixed names."""
+        # On macOS/ExFAT, a dot-prefixed file can acquire UF_HIDDEN, which
+        # atomic_replace's metadata-preserving copy fallback can carry to assets.
+        # Guard both default and configured staging roots; a hidden parent is
+        # not the source of that flag. This portable test checks the naming
+        # contract, not ExFAT's platform-specific flag propagation itself.
         with tempfile.TemporaryDirectory() as tmp:
             dest = os.path.join(tmp, "asset.bin")
             for temp_root in (None, os.path.join(tmp, "staging")):
