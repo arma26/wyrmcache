@@ -6,6 +6,13 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+## [0.4.7] - 2026-12-10
+
+### Added
+- Executable YAML configs using a `#!/usr/bin/env wyrmcache` shebang and a positional config path.
+- Top-level YAML equivalents for CLI execution and display options, with explicit CLI values taking precedence.
+- Negative boolean CLI flags to override enabled YAML options.
+
 ### Changed
 - Reconciled OpenTelemetry docs with bundled runtime dependencies.
 - Reworked README quickstart order so source-checkout usage is the smallest visible first-success path while keeping wheel usage documented.
