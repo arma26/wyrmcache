@@ -6,6 +6,11 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+## [0.4.9] - 2026-12-11
+
+### Changed
+- Document the macOS/ExFAT hidden-asset issue, the non-dot temporary filename requirement, and the regression test's scope.
+
 ## [0.4.8] - 2026-12-10
 
 ### Fixed
